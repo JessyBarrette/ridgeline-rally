@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <title>Ridgeline Rally</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main id="hud">
+      <button id="stage" aria-label="Select stage" title="Select stage (G)">
+        <span class="badge"><i data-icon="mountain"></i></span>
+        <span
+          ><strong id="name">Alpine Pass</strong><i data-icon="down"></i><small id="info"></small
+        ></span>
+      </button>
+      <section id="timing">
+        <div><i data-icon="timer"></i><b id="timer">00:00.000</b></div>
+        <div class="progress">
+          <span><em id="progress"></em></span><i data-icon="flag"></i>
+        </div>
+        <span id="call" hidden>
+          <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path /></svg>
+        </span>
+      </section>
+      <nav>
+        <button id="weather" title="Weather (T)" aria-label="Weather">
+          <i data-icon="weather"></i>
+        </button>
+        <button id="sound" title="Toggle sound (M)" aria-label="Toggle sound">
+          <i data-icon="sound"></i>
+        </button>
+        <button id="camera" title="Change view (C)" aria-label="Change view">
+          <i data-icon="camera"></i>
+        </button>
+        <button id="pause" title="Pause (Esc)" aria-label="Pause"><i data-icon="pause"></i></button>
+      </nav>
+      <div id="radar"><canvas id="map" width="410" height="410"></canvas></div>
+      <div id="dial">
+        <svg id="tach" viewBox="0 0 240 240"></svg>
+        <div id="gear">N</div>
+        <div id="speed">0</div>
+        <small>KM/H</small>
+      </div>
+      <footer>
+        <span><kbd>W</kbd> Accelerate</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span
+        ><span><kbd>S</kbd> Brake</span><span><kbd>Space</kbd> Handbrake</span
+        ><span><kbd>R</kbd> Reset</span>
+      </footer>
+      <aside>
+        <div><button data-key="KeyA">◀</button><button data-key="KeyD">▶</button></div>
+        <div>
+          <button data-key="Space">H</button><button data-key="KeyS">−</button
+          ><button data-key="KeyW">+</button>
+        </div>
+      </aside>
+      <div id="notice"></div>
+    </main>
+    <dialog aria-labelledby="menu-title"><article></article></dialog>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

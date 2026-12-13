@@ -1,0 +1,485 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  --yellow: #ffda1a;
+  --edge: clamp(19px, 2.6vw, 52px);
+  font:
+    600 15px Barlow,
+    sans-serif;
+  color: white;
+}
+body {
+  margin: 0;
+  background: #243140;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+body > canvas,
+#hud {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#hud.cinematic {
+  visibility: hidden;
+}
+#hud {
+  z-index: 1;
+  background:
+    linear-gradient(#06121f88, transparent 23%, transparent 65%, #0e0e0f70 100%),
+    radial-gradient(ellipse, transparent 58%, #08121c3d);
+  pointer-events: none;
+  text-shadow: 0 2px 7px #0009;
+}
+button {
+  cursor: pointer;
+  pointer-events: auto;
+  color: inherit;
+  background: none;
+  border: none;
+  font: inherit;
+  padding: 0;
+  text-shadow: inherit;
+}
+button:hover {
+  color: var(--yellow);
+}
+i,
+nav,
+footer,
+footer span,
+#stage,
+#timing div,
+aside div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+i svg {
+  width: 23px;
+  height: 23px;
+}
+#stage,
+nav,
+#timing {
+  position: absolute;
+  top: var(--edge);
+}
+#stage {
+  left: var(--edge);
+  gap: 15px;
+  text-align: left;
+  text-transform: uppercase;
+}
+.badge,
+nav button {
+  transform: skew(-10deg);
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+}
+.badge {
+  background: var(--yellow);
+  width: 54px;
+  height: 51px;
+  color: #10171d;
+}
+.badge svg {
+  width: 36px;
+  height: 36px;
+}
+.badge i,
+nav i {
+  transform: skew(10deg);
+}
+#stage strong,
+#timer,
+#speed,
+#gear,
+h1,
+article button {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-style: italic;
+  font-weight: 800;
+}
+#stage strong {
+  font-size: 32px;
+  line-height: 1;
+}
+#stage span + i,
+#stage span:nth-child(2) i {
+  display: inline-flex;
+  margin-left: 10px;
+}
+#stage span:nth-child(2) svg {
+  width: 17px;
+  height: 17px;
+}
+small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 2px;
+  font-weight: 700;
+}
+#info {
+  margin-top: 5px;
+}
+#info b {
+  color: var(--yellow);
+}
+#timing {
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(210px, 20vw, 320px);
+}
+#timer {
+  font-size: 38px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+  min-width: 148px;
+  text-align: center;
+}
+#timing i {
+  color: var(--yellow);
+  filter: drop-shadow(0 1px 3px #0007);
+}
+#call:not([hidden]) {
+  display: block;
+  width: clamp(42px, 7vh, 62px);
+  aspect-ratio: 1;
+  margin: 8px auto 0;
+  background: #07101ee6;
+  border-radius: 8px;
+  padding: 5px;
+  color: var(--yellow);
+}
+.progress {
+  gap: 10px;
+  margin-top: 10px;
+}
+.progress span {
+  background: #121b2680;
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+}
+.progress svg {
+  width: 18px;
+  height: 18px;
+  color: white;
+}
+em {
+  display: block;
+  background: var(--yellow);
+  height: 100%;
+  min-width: 5px;
+}
+#progress:after {
+  content: '';
+  float: right;
+  height: 11px;
+  width: 5px;
+  background: var(--yellow);
+  transform: translateY(-3px);
+}
+nav {
+  right: var(--edge);
+  gap: 9px;
+}
+nav button {
+  width: 48px;
+  height: 45px;
+  background: #0c141fac;
+  border: 1px solid #ffffff30;
+  backdrop-filter: blur(8px);
+}
+#dial,
+#radar {
+  position: absolute;
+  bottom: var(--edge);
+  border-radius: 50%;
+}
+#radar {
+  left: var(--edge);
+  width: clamp(156px, 14vw, 240px);
+  aspect-ratio: 1;
+  background: #0d151e87;
+  border: 2px solid #ffffffa3;
+  box-shadow:
+    0 3px 16px #0003,
+    inset 0 0 30px #0005;
+  overflow: hidden;
+  backdrop-filter: blur(4px);
+}
+#map {
+  width: 100%;
+}
+#dial {
+  width: clamp(212px, 18vw, 320px);
+  aspect-ratio: 1;
+  right: calc(var(--edge) - 12px);
+  bottom: calc(var(--edge) - 14px);
+  text-align: center;
+  background: radial-gradient(#080e16b0, #0b121765 54%, transparent 70%);
+}
+#dial > * {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#tach {
+  width: 100%;
+  top: 0;
+  filter: drop-shadow(0 2px 3px #0007);
+}
+#gear {
+  top: 18%;
+  background: var(--yellow);
+  color: #14191e;
+  text-shadow: none;
+  font-size: clamp(22px, 1.9vw, 33px);
+  line-height: 1.12;
+  width: 15%;
+  border-radius: 4px;
+  transform: translateX(-50%) skew(-9deg);
+  font-style: normal;
+}
+#speed {
+  top: 31%;
+  font-size: clamp(80px, 7vw, 126px);
+  line-height: 0.91;
+  letter-spacing: -0.035em;
+  padding-right: 5%;
+}
+#dial small {
+  top: 69%;
+  font-style: italic;
+  font-size: 15px;
+  letter-spacing: 3px;
+}
+footer {
+  position: absolute;
+  bottom: var(--edge);
+  width: 100%;
+  gap: clamp(12px, 1.6vw, 36px);
+  font-size: 14px;
+}
+kbd {
+  font: 700 13px Barlow;
+  text-transform: uppercase;
+  border: 1px solid #ffffff94;
+  background: #0b101889;
+  box-shadow: 0 2px 1px #0004;
+  border-radius: 5px;
+  padding: 4px 7px;
+  min-width: 26px;
+  text-align: center;
+  margin-right: 4px;
+}
+kbd:last-of-type {
+  margin-right: 8px;
+}
+dialog {
+  background: #111922f5;
+  color: white;
+  padding: 30px;
+  border: 1px solid #ffffff29;
+  border-radius: 12px;
+  width: min(440px, 94%);
+  text-align: center;
+}
+dialog::backdrop {
+  background: #04091080;
+  backdrop-filter: blur(6px);
+}
+h1 {
+  font-size: 46px;
+  text-transform: uppercase;
+  margin: 6px 0 20px;
+}
+article button {
+  display: block;
+  background: #273440;
+  width: 100%;
+  padding: 12px;
+  margin-top: 9px;
+  border-radius: 5px;
+  font-size: 24px;
+  text-transform: uppercase;
+}
+article button:first-of-type:not([aria-pressed]),
+article button[aria-pressed='true'] {
+  background: var(--yellow);
+  color: #141b24;
+}
+#weather.active {
+  color: var(--yellow);
+}
+article:has([aria-pressed]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 9px;
+}
+article :is(small, h1, .menu-help, button:last-child) {
+  grid-column: 1 / -1;
+}
+.menu-help {
+  color: #d1dce6;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+article button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+article button[aria-pressed] {
+  font-size: 20px;
+  padding-inline: 4px;
+}
+article button[aria-pressed='true']::before {
+  content: '✓ ' / '';
+}
+dialog {
+  touch-action: pan-y;
+}
+article small,
+#notice {
+  color: var(--yellow);
+}
+#notice {
+  position: absolute;
+  top: max(22%, 156px);
+  width: 100%;
+  text-align: center;
+  font-size: 20px;
+  letter-spacing: 2px;
+}
+aside {
+  display: none;
+}
+.free #timing,
+.free #radar {
+  display: none;
+}
+@media (max-width: 1050px) {
+  footer {
+    gap: 9px;
+    font-size: 12px;
+    bottom: 16px;
+  }
+  footer span:nth-child(4) {
+    display: none;
+  }
+  #stage strong {
+    font-size: 25px;
+  }
+  .badge {
+    width: 43px;
+    height: 43px;
+  }
+  #info {
+    font-size: 10px;
+  }
+}
+@media (pointer: coarse), (max-width: 800px) {
+  #notice {
+    top: max(22%, 180px);
+  }
+  footer {
+    display: none;
+  }
+  aside {
+    display: flex;
+    justify-content: space-between;
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+  }
+  aside button {
+    background: #0c142185;
+    border: 1px solid #fff7;
+    border-radius: 50%;
+    width: clamp(48px, 8vw, 72px);
+    aspect-ratio: 1;
+    margin: 2px;
+    font-size: 23px;
+  }
+  #radar,
+  #dial {
+    bottom: 95px;
+    width: 140px;
+  }
+  #radar {
+    width: 108px;
+  }
+  #speed {
+    font-size: 52px;
+  }
+  #gear {
+    font-size: 16px;
+  }
+  #dial small {
+    font-size: 10px;
+  }
+  nav button {
+    width: 36px;
+    height: 36px;
+  }
+  #timing {
+    top: 80px;
+    width: 160px;
+  }
+  #timer {
+    font-size: 26px;
+    min-width: 110px;
+  }
+  .badge {
+    display: none;
+  }
+  #stage {
+    gap: 0;
+  }
+  #stage strong {
+    font-size: 22px;
+  }
+}
+@media (max-height: 550px) {
+  #notice {
+    top: 124px;
+  }
+  #timing {
+    top: 14px;
+  }
+  #dial,
+  #radar {
+    bottom: 80px;
+    scale: 0.8;
+    transform-origin: bottom;
+  }
+  dialog {
+    padding: 12px;
+  }
+  h1 {
+    font-size: 30px;
+    margin: 4px;
+  }
+  article button {
+    padding: 7px;
+  }
+}
+@media (max-width: 390px) {
+  nav {
+    gap: 4px;
+  }
+  #stage strong {
+    font-size: 18px;
+  }
+  #info {
+    font-size: 9px;
+  }
+}
