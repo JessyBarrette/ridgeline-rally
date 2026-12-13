@@ -99,7 +99,8 @@ export function landscape(scene, stage) {
     return T.MathUtils.smoothstep(cos(s / 48 + side * 1.64) + 0.4 * sin(s / 17), 0.24, 1.3)
   }
   const sky = texture(['alpine.jpg', 'coast.jpg', 'jungle.jpg', 'metro.jpg'][id])
-  const streets = city ? cityScenery(sky, texture('concrete_wall_004.webp')) : null
+  const skyTint = { value: new T.Color() }
+  const streets = city ? cityScenery(sky, texture('concrete_wall_004.webp'), skyTint) : null
   sky.wrapS = T.MirroredRepeatWrapping
   sky.wrapT = T.ClampToEdgeWrapping
   // A distant, world-fixed panorama. Project its rays with the game camera,
@@ -121,15 +122,29 @@ export function landscape(scene, stage) {
     }),
   )
   const skyPower = { value: 1 }
+  const dusk = { value: 0 }, solar = { value: new T.Vector3() }
   backdrop.material.onBeforeCompile = (shader) => {
     shader.uniforms.skyPower = skyPower
-    shader.fragmentShader = 'uniform float skyPower;\n' + shader.fragmentShader.replace(
+    shader.uniforms.dusk = dusk
+    shader.uniforms.solar = solar
+    shader.fragmentShader = 'uniform float skyPower,dusk; uniform vec3 solar; varying vec3 skyRay;\n' + shader.fragmentShader.replace(
       '#include <opaque_fragment>',
-      'outgoingLight*=skyPower; \n#include <opaque_fragment>',
+      `outgoingLight*=skyPower;
+       if(dusk>0.){
+         vec3 ray=normalize(skyRay);
+         float facing=max(0.,dot(ray,solar));
+         float glow=pow(facing,12.);
+         float horizon=1.-smoothstep(.04,.49,abs(ray.y));
+         float clouds=dot(outgoingLight,vec3(.24,.64,.12));
+         vec3 light=mix(vec3(.22,.16,.46),vec3(1.42,.42,.13),horizon);
+         light+=vec3(1.5,.42,.07)*glow;
+         outgoingLight=mix(outgoingLight,clouds*light+outgoingLight*.12,dusk);
+       }
+       #include <opaque_fragment>`,
     )
-    shader.vertexShader = shader.vertexShader.replace(
+    shader.vertexShader = 'varying vec3 skyRay;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\ngl_Position.z = gl_Position.w;',
+      '#include <project_vertex>\nskyRay=(modelMatrix*vec4(position,1.)).xyz-cameraPosition; gl_Position.z = gl_Position.w;',
     )
     if (desert) shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -286,6 +301,7 @@ export function landscape(scene, stage) {
       shader.uniforms.asphalt = { value: city && isRoad ? 1 : 0 }
       shader.uniforms.skyline = { value: sky }
       shader.uniforms.night = night
+      shader.uniforms.skyTint = skyTint
       shader.uniforms.snowfall = snowfall
       shader.uniforms.wetness = wetness
       shader.uniforms.sand = { value: desert ? 1 : 0 }
@@ -300,6 +316,7 @@ export function landscape(scene, stage) {
         )
       shader.fragmentShader =
         `uniform sampler2D skyline, aggregate, snowDetail;
+         uniform vec3 skyTint;
          uniform vec4 carPose;
          uniform float night, snowfall, wetness, sand, shadowStrength, brakeGlow, snowBand, roadSurface, asphalt;
          varying vec2 terrainXZ;\n` +
@@ -354,12 +371,12 @@ export function landscape(scene, stage) {
             '#include <opaque_fragment>',
             `
           vec2 d = terrainXZ - carPose.xy;
-          outgoingLight += vec3(.32,.45,.57)*max(ice,wetness*.6)*roadSurface*
+          outgoingLight += vec3(.32,.45,.57)*(1.-.94*night)*max(ice,wetness*.6)*roadSurface*
             pow(1.-abs(dot(normal,normalize(vViewPosition))),4.);
           if(asphalt>.5 || puddle>.01 || ice>.01) {
             vec3 ray=transformDirectionByInverseViewMatrix(reflect(-normalize(vViewPosition),normal),viewMatrix);
             vec2 reflected=vec2(.5+atan(ray.x,-ray.z)*.3756,.43+ray.y*.52);
-            vec3 cityLight=texture2D(skyline,reflected).rgb;
+            vec3 cityLight=texture2D(skyline,reflected).rgb*skyTint;
             float fresnel = pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),2.);
             float glaze = max(ice*.6,puddle);
             outgoingLight+=cityLight*(.13*asphalt+glaze*.83)*(1.-.95*night)*fresnel;
@@ -367,8 +384,8 @@ export function landscape(scene, stage) {
           vec2 local = abs(vec2(dot(d,carPose.zw), dot(d,vec2(-carPose.w,carPose.z))));
           float ahead = dot(d,vec2(carPose.w,-carPose.z));
           float beam = abs(local.x-.78)/max(.1,1.+ahead*.29);
-          outgoingLight += night*diffuseColor.rgb*vec3(.64,.61,.55)*
-            smoothstep(1.,3.,ahead)*(1.-smoothstep(6.,46.,ahead))*(1.-smoothstep(.32,1.,beam));
+          outgoingLight += night*diffuseColor.rgb*vec3(1.32,1.2,1.02)*
+            smoothstep(1.,4.,ahead)*(1.-smoothstep(12.,65.,ahead))*(1.-smoothstep(.21,.88,beam));
           if(asphalt>.5){
             vec2 lamp=vec2(abs(vMapUv.x-.5)*10.-3.89,mod(-terrainXZ.y+3.5,25.)-12.5);
             outgoingLight+=night*vec3(1.,.62,.24)*(.07+diffuseColor.rgb)*exp(-dot(lamp,lamp)*.043);
@@ -435,7 +452,8 @@ export function landscape(scene, stage) {
         `
         #if NUM_DIR_LIGHTS > 0
           float backlight = max(0., dot(normalize(-vViewPosition), directionalLights[0].direction));
-          outgoingLight += diffuseColor.g * vec3(1.25, 0.88, 0.25) * pow(backlight, 6.);
+          float transmission = min(1., directionalLights[0].color.r * .25);
+          outgoingLight += transmission * diffuseColor.g * vec3(1.25, 0.88, 0.25) * pow(backlight, 6.);
         #endif
         #include <opaque_fragment>`,
       )
@@ -874,21 +892,31 @@ export function landscape(scene, stage) {
     trial,
     desert,
     winter,
-    setWeather(condition, dark) {
+    setWeather(condition, dark, sunset, sunDirection) {
       night.value = Number(dark)
+      if (winter) {
+        for (const tree of [...trees, bough]) tree.emissiveIntensity = dark ? 0 : sunset ? 0.32 : 1
+      }
       snowfall.value = winter ? 1 : condition.name === 'Snowstorm' ? 0.82 : 0
       windScale.value = 0.58 + condition.wind * 0.063
       if (water) water.uniforms.chopScale.value = 0.82 + condition.wind * 0.037
       wetness.value = condition.wet ? 1 : 0
       const cloudy = !!condition.fog
-      skyPower.value = dark ? 0.84 : cloudy ? 1.35 : 1.85
+      skyPower.value = dark ? 0 : sunset ? 1.05 : cloudy ? 1.35 : 1.85
+      solar.value.copy(sunDirection)
+      dusk.value = sunset ? cloudy ? 0.65 : 1 : 0
       haze.uniforms.density.value = dark || cloudy ? 0 : daylightHaze
-      backdrop.material.color.set(dark ? 0x1a3057 : condition.sky ?? 0xffffff)
-      water?.uniforms.tint.value.copy(backdrop.material.color)
+      backdrop.material.color.set(condition.sky ?? 0xffffff)
+      skyTint.value.set(dark ? 0x05070b : sunset ? 0xff9962 : condition.sky ?? 0xffffff)
+      if (water) {
+        water.uniforms.tint.value.copy(skyTint.value)
+        water.uniforms.sun.value.copy(sunDirection)
+      }
       scene.fog.near = cloudy ? 5 : daylightFog.near
       scene.fog.far = condition.fog ?? daylightFog.far
       scene.fog.color.set(condition.sky ?? daylightFog.color)
-      if (dark) scene.fog.color.set(0x132342)
+      if (sunset) scene.fog.color.lerp(new T.Color(0xed8758), 0.78)
+      if (dark) scene.fog.color.set(0x000000)
     },
     center,
     height,

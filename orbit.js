@@ -236,10 +236,13 @@ export function orbit(scene, texture) {
     space: true, theme: 3, notes, jumps, angle, height, elevation, surface,
     center: () => 0, slope: () => 0, snowAt: () => 0,
     contactShadow, shadowStrength, brakeGlow,
-    setWeather(condition, night) {
+    setWeather(condition, night, sunset) {
       scene.fog.far = condition.fog ?? 350
       scene.fog.near = condition.fog ? 5 : 195
-      scene.background.set(night ? 0x02030b : 0x090b24)
+      scene.background.set(night ? 0x000000 : 0x090b24)
+      stars.material.color.setRGB(0.84, 1.04, 1.72)
+      if (night) stars.material.color.multiplyScalar(0.065)
+      if (sunset) stars.material.color.setRGB(1.55, 0.7, 0.44)
     },
     update(s) {
       const a = angle(s), X = sample(xs, s), Z = sample(zs, s)

@@ -79,23 +79,32 @@ const ambient = new T.HemisphereLight(0xe0efff, 0xe1c4a5, 1.52)
 const fill = new T.DirectionalLight(0xd3e6ff, 1.55)
 fill.position.set(-4, 6, 9)
 scene.add(ambient, sun, sun.target, fill)
-const headlights = new T.SpotLight(0xfff1ce, 0, 65, 0.46, 0.72, 1.65)
-scene.add(headlights, headlights.target)
+const headlights = [-1, 1].map(side => {
+  const light = new T.SpotLight(0xfff3d9, 0, 86, 0.35, 0.76, 1.65)
+  scene.add(light, light.target)
+  return { side, light }
+})
 const particles = precipitation(scene)
-let weather = conditions[0], night = false, gust = 1
+let weather = conditions[0], timeOfDay = 'Day', gust = 1
 function applyWeather() {
-  world.setWeather(weather, night)
+  const night = timeOfDay === 'Night', sunset = timeOfDay === 'Sunset'
+  const azimuth = world.free ? -0.79 : stage === 1 ? 0.46 : [0.65, -0.35, 0.74, 0.09][world.theme]
+  const altitude = world.free ? 0.43 : [0.38, 0.17, 0.34, 0.235][world.theme]
+  const bearing = sunset ? atan(world.slope(0)) + 0.24 : azimuth
+  sunDirection.set(sin(bearing), sunset ? 0.105 : altitude, -cos(bearing)).normalize()
+  world.setWeather(weather, night, sunset, sunDirection)
   car.mud.rain.value = weather.wet ? 1 : 0
-  headlights.intensity = night ? 670 : weather.fog ? 95 : 0
+  for (const { light } of headlights) light.intensity = night ? 630 : sunset ? 90 : weather.fog ? 48 : 0
   const cloudy = !!weather.fog
-  scene.environmentIntensity = night ? 0.085 : world.space ? 0.16 : cloudy ? 0.42 : 0.65
-  sun.intensity = night ? 0.28 : cloudy ? 0.68 : [5.65, 5.35, 4.65, 5.1][world.theme]
-  sun.color.set(night || cloudy ? 0xaacaff : [0xffedc8, 0xffca88, 0xffedae, 0xffdeb0][world.theme])
-  ambient.intensity = night ? 0.27 : cloudy ? 1.38 : 1.02
-  ambient.color.set(night ? 0x709cff : 0xe0efff)
-  fill.intensity = night ? 0.11 : cloudy ? 0.56 : 0.48
-  $('weather').title = `Weather (T): ${weather.name} · ${night ? 'Night' : 'Day'}`
-  $('weather').classList.toggle('active', night || weather !== conditions[0])
+  scene.environmentIntensity = night ? 0.018 : world.space ? 0.16 : sunset ? 0.26 : cloudy ? 0.42 : 0.65
+  sun.intensity = night ? 0.035 : cloudy ? 0.68 : sunset ? 4.8 : [5.65, 5.35, 4.65, 5.1][world.theme]
+  sun.color.set(night ? 0x829aca : sunset ? 0xff913f : cloudy ? 0xaacaff : [0xffedc8, 0xffca88, 0xffedae, 0xffdeb0][world.theme])
+  ambient.intensity = night ? 0.045 : sunset ? 0.76 : cloudy ? 1.38 : 1.02
+  ambient.color.set(night ? 0x86a3cf : sunset ? 0xb6b6ec : 0xe0efff)
+  fill.intensity = night ? 0.035 : sunset ? 0.32 : cloudy ? 0.56 : 0.48
+  fill.color.set(sunset ? 0xffbf92 : 0xd3e6ff)
+  $('weather').title = `Weather (T): ${weather.name} · ${timeOfDay}`
+  $('weather').classList.toggle('active', timeOfDay !== 'Day' || weather !== conditions[0])
 }
 const reflectionMap = new T.WebGLCubeRenderTarget(192)
 function configureGraphics() {
@@ -210,7 +219,7 @@ function puff() {
   p.spread = side * (0.38 + Math.random() * 0.68)
   p.position.set(X, world.surface(S, X) + 0.16, -S)
   p.material.color.copy(ground.color).lerp(snowColor, weather.wet ? 0.83 : 0.24)
-  if (night) p.material.color.multiplyScalar(0.17)
+  if (timeOfDay === 'Night') p.material.color.multiplyScalar(0.055)
 }
 const keys = {},
   dialog = document.querySelector('dialog'),
@@ -286,9 +295,6 @@ function select(i) {
   $('info').innerHTML = world.free ? '<b>OPEN MEADOW</b> &nbsp; / &nbsp; FREE ROAM'
     : `<b>STAGE 0${i + 1}</b> &nbsp; / &nbsp; ${(lengths[i] / 1000).toFixed(2)} KM`
   applyWeather()
-  const azimuth = world.free ? -0.79 : i === 1 ? 0.46 : [0.65, -0.35, 0.74, 0.09][world.theme]
-  const altitude = world.free ? 0.43 : [0.38, 0.17, 0.34, 0.235][world.theme]
-  sunDirection.set(sin(azimuth), altitude, -cos(azimuth)).normalize()
   reset()
 }
 function resume() {
@@ -308,7 +314,7 @@ function menu(type, back = resume, focusIndex = 0) {
     <div class="menu-help">Arrows / WASD · Enter to select${type === 'Stage complete' ? '' : ' · Esc to go back'}</div></header>`
   if (!choose && !forecast) {
     article.firstChild.style.setProperty('--scene', image('stage' + stage))
-    article.querySelector('.menu-help').textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${weather.name}  /  ${night ? 'Night' : 'Day'}`
+    article.querySelector('.menu-help').textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${weather.name}  /  ${timeOfDay}`
   }
   const buttons = []
   function button(text, fn) {
@@ -331,7 +337,17 @@ function menu(type, back = resume, focusIndex = 0) {
     return b
   }
   if (forecast) {
-    let selected = weather, dark = night
+    let selected = weather, period = timeOfDay
+    const periods = ['Day', 'Sunset', 'Night']
+    const times = periods.map((name, i) => {
+      const b = button(name, () => {
+        period = name
+        updateOptions()
+      })
+      b.className = 'period'
+      b.style.setProperty('--scene', image(['weather0', 'sunset', 'weather7'][i]))
+      return b
+    })
     const descriptions = ['Full visibility', 'Strong crosswinds', 'Wet surface', 'Severe gusts', 'Snow cover', 'Low visibility', 'Blowing sand']
     const options = conditions.map((condition, i) =>
       card(condition.name, condition.fog ? `${condition.fog} m visibility` : 'Open view',
@@ -340,29 +356,24 @@ function menu(type, back = resume, focusIndex = 0) {
         updateOptions()
       }),
     )
-    const toggle = card('Night', 'Time of day', '', 'weather7', () => {
-      dark = !dark
-      updateOptions()
-    })
     const summary = document.createElement('div')
     summary.className = 'summary'
     summary.setAttribute('aria-live', 'polite')
     article.append(summary)
     function updateOptions() {
       options.forEach((b, i) => b.setAttribute('aria-pressed', conditions[i] === selected))
-      toggle.setAttribute('aria-pressed', dark)
-      toggle.querySelector('em').textContent = dark ? 'On · Switch to day' : 'Off · Switch to night'
-      summary.textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${selected.name}  /  ${dark ? 'Night' : 'Day'}`
+      times.forEach((b, i) => b.setAttribute('aria-pressed', periods[i] === period))
+      summary.textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${selected.name}  /  ${period}`
     }
     updateOptions()
     button('Cancel', back).className = 'cancel'
     button('Apply weather', () => {
       weather = selected
-      night = dark
+      timeOfDay = period
       applyWeather()
       resume()
     }).className = 'apply'
-    focusIndex = conditions.indexOf(weather)
+    focusIndex = periods.length + conditions.indexOf(weather)
   } else if (choose) {
     const surfaces = ['Gravel', 'Coastal sand', 'Mud', 'Asphalt', 'Rock & gravel', 'Orbital deck', 'Dunes', 'Snow & ice']
     stages.forEach((name, i) => {
@@ -381,7 +392,7 @@ function menu(type, back = resume, focusIndex = 0) {
     button(world.free ? 'Reset car' : 'Restart stage', reset)
     if (!world.free) button('Free Roam', () => select(-1))
     submenu('Select stage', 'Stages')
-    if (!finished) submenu(`Weather · ${weather.name}${night ? ' · Night' : ''}`, 'Weather')
+    if (!finished) submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
     const graphics = button(`Graphics · ${quality}`, () => {
       quality = qualityModes[(qualityModes.indexOf(quality) + 1) % qualityModes.length]
       localStorage.setItem('ridgeline.graphics', quality)
@@ -799,8 +810,12 @@ function renderCar(dt, slipAngle) {
   sunScreen.copy(cam.position).addScaledVector(sunDirection, 180).project(cam)
   sun.target.position.set(x, h + (airborne ? rideHeight : 0), -s - (world.free ? 0 : 10))
   sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
-  headlights.position.set(x + 1.7 * sin(heading), h + rideHeight + 1.15, -s - 1.7 * cos(heading))
-  headlights.target.position.set(x + 17 * sin(heading), h + rideHeight + 16 * sin(pitch), -s - 17 * cos(heading))
+  for (const { side, light } of headlights) {
+    const aim = heading + side * 0.065
+    light.position.set(x + 1.78 * sin(heading) + side * 0.69 * cos(heading),
+      h + rideHeight + 1.06 + 1.78 * sin(pitch), -s - 1.78 * cos(heading) + side * 0.69 * sin(heading))
+    light.target.position.set(x + 23 * sin(aim), h + rideHeight + 0.28 + 23 * sin(cameraGrade), -s - 23 * cos(aim))
+  }
   const gearRange = world.space ? 16 : 11.5
   gear = v < -0.1 ? 'R' : speed < 0.2 ? 'N' : min(6, 1 + Math.floor(speed / gearRange))
   rpm =
@@ -896,6 +911,7 @@ function frame(now) {
   last = now
   if (dialog.open) return
   gust = 1 + 0.4 * sin(now * 0.002) + 0.22 * sin(now * 0.005)
+  const night = timeOfDay === 'Night'
   particles(dt, weather, night, gust)
   for (let left = dt; left > 0; left -= 1 / 120) physics(min(left, 1 / 120))
   world.update(s, x)
@@ -906,7 +922,7 @@ function frame(now) {
   hud(slipAngle)
   reflectLandscape()
   photograph(scene, abs(v), night || world.space || weather.fog ? null : sunScreen,
-    night ? 1.15 : world.winter ? 0.78 : world.desert ? 0.83 : 1,
+    night ? 0.92 : world.winter ? 0.78 : world.desert ? 0.83 : 1,
     weather.wet && !world.space ? (stage === 3 ? 1 : 0.44) : 0, quality)
   tally += dt
   if (++frames === 90) {

@@ -5,7 +5,8 @@ const seaLevel = -0.92
 // All strips use world coordinates so crests continue across chunk boundaries.
 export function oceanMaterial(sky) {
   return new T.ShaderMaterial({
-    uniforms: { time: { value: 0 }, sky: { value: sky }, tint: { value: new T.Color() }, chopScale: { value: 1 } },
+    uniforms: { time: { value: 0 }, sky: { value: sky }, tint: { value: new T.Color() }, chopScale: { value: 1 },
+      sun: { value: new T.Vector3() } },
     vertexShader: `
       uniform float time, chopScale;
       attribute float shore;
@@ -30,7 +31,7 @@ export function oceanMaterial(sky) {
         gl_Position = projectionMatrix * viewMatrix * vec4(p,1.);
       }`,
     fragmentShader: `
-      uniform vec3 tint;
+      uniform vec3 tint, sun;
       uniform sampler2D sky;
       uniform float time;
       varying float depth, breaker;
@@ -65,7 +66,6 @@ export function oceanMaterial(sky) {
         vec3 water = mix(shallows,vec3(.008,.13,.20),smoothstep(.66,4.8,depth));
         water *= .84 + .33*a + .14*b;
         vec3 color = mix(water,reflection,fresnel*.76);
-        vec3 sun = normalize(vec3(.444,.17,-.896));
         float glint = max(0.,dot(ray,sun));
         color += vec3(1.,.74,.39)*(pow(glint,68.)*.42 + pow(glint,900.)*3.);
         float bubbles = .48*a + .32*b + .2*grain;

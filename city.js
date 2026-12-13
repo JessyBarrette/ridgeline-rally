@@ -2,7 +2,7 @@ import * as T from 'three'
 
 // Bake the mullions, blinds and interior lighting once, then reuse the
 // facade tiles on all of the office blocks.
-function facade(style, sky) {
+function facade(style, sky, skyTint) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 1024
   const ctx = canvas.getContext('2d')
@@ -49,6 +49,7 @@ function facade(style, sky) {
   const mat = new T.MeshLambertMaterial({ map })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.skyline = { value: sky }
+    shader.uniforms.skyTint = skyTint
     shader.uniforms.glazing = { value: stone ? 0.13 : 0.44 }
     shader.vertexShader =
       'varying vec3 pos,wall;\n' +
@@ -58,7 +59,7 @@ function facade(style, sky) {
       pos=position;wall=normal;`,
       )
     shader.fragmentShader =
-      'uniform sampler2D skyline; uniform float glazing; varying vec3 pos,wall;\n' +
+      'uniform sampler2D skyline; uniform vec3 skyTint; uniform float glazing; varying vec3 pos,wall;\n' +
       shader.fragmentShader
         .replace(
           '#include <color_fragment>',
@@ -75,7 +76,7 @@ function facade(style, sky) {
         vec2 facadeUV=vec2(.5+atan(reflected.x,-reflected.z)*.31,.43+reflected.y*.48);
         vec3 skyLight=texture2D(skyline,facadeUV).rgb;
         float glass=smoothstep(.04,.15,windowColor.b)*step(windowColor.r,windowColor.b);
-        outgoingLight+=glass*glazing*skyLight*(.58+.42*abs(view.z));
+        outgoingLight+=glass*glazing*skyLight*skyTint*(.58+.42*abs(view.z));
         outgoingLight+=windowColor*max(0.,windowColor.r-windowColor.b)*.9;
         outgoingLight*=mix(.58,1.,smoothstep(0.,26.,pos.y));
         #include <opaque_fragment>`,
@@ -104,8 +105,8 @@ function board(text) {
   return new T.MeshBasicMaterial({ map })
 }
 
-export function cityScenery(sky, concrete) {
-  const walls = [0, 1, 2].map((i) => facade(i, sky))
+export function cityScenery(sky, concrete, skyTint) {
+  const walls = [0, 1, 2].map((i) => facade(i, sky, skyTint))
   const signs = ['↑  Downtown  ↑', '↑  Central Ave  ↑', '↑  Riverside  ↑'].map(board)
   const iron = new T.MeshPhongMaterial({ color: 0x343b41, shininess: 36 })
   const trim = new T.MeshPhongMaterial({ color: 0x93989d })
