@@ -39,7 +39,7 @@ export function buggy(reflections) {
     red = material(0xbc230e, 0.33, 0.31),
     glass = material(0x131f27, 0.45, 0.095)
   // Packed channels: individual droplets, patchy buildup, and grit.
-  const splatter = new T.TextureLoader().load('/splatter.webp')
+  const splatter = new T.TextureLoader().load(import.meta.env.BASE_URL + 'splatter.webp')
   splatter.wrapS = splatter.wrapT = T.RepeatWrapping
   splatter.anisotropy = 4
   function finishMaterial(mat, layer = mud) {

@@ -20,7 +20,7 @@ const loader = new T.TextureLoader(),
   maps = {}
 function texture(name) {
   if (!maps[name]) {
-    const t = loader.load('/' + name)
+    const t = loader.load(import.meta.env.BASE_URL + name)
     t.wrapS = t.wrapT = T.RepeatWrapping
     t.colorSpace = name.endsWith('_n.webp') ? T.NoColorSpace : T.SRGBColorSpace
     t.anisotropy = 8

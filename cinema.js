@@ -5,7 +5,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 // The environment supplies diffuse sky light and filtered specular highlights.
 // The moving cube probe on the car adds the immediate surroundings.
 export function lightProbe(scene) {
-  new HDRLoader().load('/kloppenheim_06_1k.hdr', (texture) => {
+  new HDRLoader().load(import.meta.env.BASE_URL + 'kloppenheim_06_1k.hdr', (texture) => {
     texture.mapping = T.EquirectangularReflectionMapping
     scene.environment = texture
   })
