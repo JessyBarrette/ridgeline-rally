@@ -300,8 +300,16 @@ function menu(type, back = resume, focusIndex = 0) {
   silence()
   clearKeys()
   const choose = type === 'Stages'
-  article.innerHTML = `<small>RIDGELINE &nbsp; // &nbsp; RALLY</small><h1 id="menu-title">${type}</h1>
-    <div class="menu-help">Arrows / WASD · Enter to select${type === 'Stage complete' ? '' : ' · Esc to go back'}</div>`
+  const forecast = type === 'Weather'
+  dialog.className = choose ? 'tracks' : forecast ? 'forecast' : 'pause'
+  const image = (name) => `url("${import.meta.env.BASE_URL}menu/${name}.jpg")`
+  article.innerHTML = `<header><small>RIDGELINE &nbsp; // &nbsp; RALLY</small>
+    <h1 id="menu-title">${choose ? 'Select stage' : type}</h1>
+    <div class="menu-help">Arrows / WASD · Enter to select${type === 'Stage complete' ? '' : ' · Esc to go back'}</div></header>`
+  if (!choose && !forecast) {
+    article.firstChild.style.setProperty('--scene', image('stage' + stage))
+    article.querySelector('.menu-help').textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${weather.name}  /  ${night ? 'Night' : 'Day'}`
+  }
   const buttons = []
   function button(text, fn) {
     const b = document.createElement('button')
@@ -315,30 +323,56 @@ function menu(type, back = resume, focusIndex = 0) {
     const index = buttons.length
     button(label, () => menu(next, () => menu(type, back, index)))
   }
-  if (type === 'Weather') {
-    const options = conditions.map((condition) =>
-      button(condition.name, () => {
-        weather = condition
+  function card(name, tag, details, asset, fn) {
+    const b = button(name, fn)
+    b.className = 'choice'
+    b.style.setProperty('--scene', image(asset))
+    b.innerHTML = `<span>${tag}</span><strong>${name}</strong><em>${details}</em>`
+    return b
+  }
+  if (forecast) {
+    let selected = weather, dark = night
+    const descriptions = ['Full visibility', 'Strong crosswinds', 'Wet surface', 'Severe gusts', 'Snow cover', 'Low visibility', 'Blowing sand']
+    const options = conditions.map((condition, i) =>
+      card(condition.name, condition.fog ? `${condition.fog} m visibility` : 'Open view',
+        `${descriptions[i]} · ${condition.grip < 0.8 ? 'Low' : condition.grip < 1 ? 'Reduced' : 'Full'} grip`, `weather${i}`, () => {
+        selected = condition
         updateOptions()
       }),
     )
-    const toggle = button('Night', () => {
-      night = !night
+    const toggle = card('Night', 'Time of day', '', 'weather7', () => {
+      dark = !dark
       updateOptions()
     })
+    const summary = document.createElement('div')
+    summary.className = 'summary'
+    summary.setAttribute('aria-live', 'polite')
+    article.append(summary)
     function updateOptions() {
-      options.forEach((b, i) => b.setAttribute('aria-pressed', conditions[i] === weather))
-      toggle.setAttribute('aria-pressed', night)
-      applyWeather()
+      options.forEach((b, i) => b.setAttribute('aria-pressed', conditions[i] === selected))
+      toggle.setAttribute('aria-pressed', dark)
+      toggle.querySelector('em').textContent = dark ? 'On · Switch to day' : 'Off · Switch to night'
+      summary.textContent = `${stages[stage] ?? 'Open Meadow'}  /  ${selected.name}  /  ${dark ? 'Night' : 'Day'}`
     }
     updateOptions()
-    button('Done', resume)
+    button('Cancel', back).className = 'cancel'
+    button('Apply weather', () => {
+      weather = selected
+      night = dark
+      applyWeather()
+      resume()
+    }).className = 'apply'
+    focusIndex = conditions.indexOf(weather)
   } else if (choose) {
-    button('Free Roam · Open Meadow', () => select(-1))
-    stages.forEach((n, i) =>
-      button(`0${i + 1}  /  ${n}  ·  ${(lengths[i] / 1000).toFixed(2)} km`, () => select(i)),
-    )
-    button('Back', back)
+    const surfaces = ['Gravel', 'Coastal sand', 'Mud', 'Asphalt', 'Rock & gravel', 'Orbital deck', 'Dunes', 'Snow & ice']
+    stages.forEach((name, i) => {
+      card(name, `0${i + 1}`, `${surfaces[i]}  ·  ${(lengths[i] / 1000).toFixed(2)} km`,
+        `stage${i}`, () => select(i))
+    })
+    card('Open Meadow', 'Free roam', 'Grass  ·  Unlimited', 'stage-1', () => select(-1))
+    focusIndex = world.free ? stages.length : stage
+    buttons[focusIndex].setAttribute('aria-current', 'true')
+    button('Back', back).className = 'back'
   } else {
     if (finished) {
       article.innerHTML += `<p>${stages[stage]} · ${clock(elapsed)} · ${Math.round(s)} m</p>`
@@ -374,19 +408,21 @@ function menu(type, back = resume, focusIndex = 0) {
       if (!e.repeat) resume()
       return
     }
-    const columns = type === 'Weather' ? 2 : 1
-    const step = {
-      ArrowUp: -columns, KeyW: -columns, ArrowDown: columns, KeyS: columns,
-      ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1,
-    }[e.code]
-    if (!step) return
+    const vertical = ['ArrowUp', 'KeyW', 'ArrowDown', 'KeyS'].includes(e.code)
+    const step = { ArrowUp: -1, KeyW: -1, ArrowDown: 1, KeyS: 1,
+      ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 }[e.code]
+    if (!step || !buttons.includes(document.activeElement)) return
     e.preventDefault()
-    const index = buttons.indexOf(document.activeElement)
-    const last = buttons.length - 1
-    let next = index + step
-    if (columns === 2 && step === 2) next = index === last ? 0 : min(next, last)
-    if (columns === 2 && step === -2 && index < 2) next = last
-    buttons[(next + buttons.length) % buttons.length].focus()
+    const current = document.activeElement
+    if (!vertical) {
+      buttons[(buttons.indexOf(current) + step + buttons.length) % buttons.length].focus()
+      return
+    }
+    // Follow the actual rows after responsive layout, including footer actions.
+    const rows = [...new Set(buttons.map(b => b.offsetTop))]
+    const row = rows[(rows.indexOf(current.offsetTop) + step + rows.length) % rows.length]
+    const distance = b => abs(b.offsetLeft - current.offsetLeft)
+    buttons.filter(b => b.offsetTop === row).sort((a, b) => distance(a) - distance(b))[0].focus()
   }
   if (!dialog.open) dialog.showModal()
   buttons[focusIndex].focus()
