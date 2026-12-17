@@ -429,14 +429,14 @@ article .choice {
 }
 .choice:hover { box-shadow: inset 0 0 0 2px var(--yellow); }
 .summary {
-  grid-column: span 3;
+  grid-column: span 4;
   align-content: center;
   font-size: 16px;
   padding: 14px;
   border-left: 3px solid var(--yellow);
   background: #15212d;
 }
-.cancel, .apply { grid-column: span 6; }
+.cancel, .apply { grid-column: span 4; }
 @media (min-width: 740px) {
   :is(.tracks, .forecast) .menu-help {
     position: absolute;
@@ -448,7 +448,8 @@ article .choice {
   .tracks article { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .forecast article { gap: 8px; }
   .forecast .period { font-size: 19px; padding: 12px 4px; }
-  .forecast .choice, .summary { grid-column: span 6; }
+  .forecast .choice, .cancel, .apply { grid-column: span 6; }
+  .summary { grid-column: 1 / -1; }
   .tracks .choice:has(+ .back) { grid-column: 1 / -1; }
   article .choice { padding: 10px; font-size: 21px; }
   .choice em, .choice span { font-size: 11px; }
@@ -616,25 +617,15 @@ aside {
   left: var(--edge);
   width: 181px;
 }
-#online, .place, .standing, .driver, #lights {
+.place, .standing, .driver, #lights {
   background: linear-gradient(105deg, #081320ed, #0d1d2dc7);
   border-radius: 4px;
 }
-#online, .place, .standing {
+.place, .standing {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-#online {
-  padding: 8px 13px;
-  text-transform: uppercase;
-  font-size: 12px;
-  letter-spacing: 1px;
-  color: var(--yellow);
-  margin-bottom: 9px;
-}
-#online svg { width: 18px; height: 18px }
-#online:hover { background: #142d41 }
 .place, #lights {
   font: italic 800 32px 'Barlow Condensed', sans-serif;
 }
@@ -669,8 +660,6 @@ aside {
   min-width: 88px;
   text-align: center;
 }
-.live #weather, .live #stage i[data-icon=down] { display: none }
-.live #stage { pointer-events: none }
 .pause label {
   display: flex;
   align-items: center;
@@ -686,10 +675,8 @@ aside {
   font: inherit;
   width: 60%;
 }
-#code { text-transform: uppercase; letter-spacing: 3px }
 @media (max-width: 800px), (max-height: 620px) {
   #race { top: 68px; width: 118px }
-  #online { padding: 5px; font-size: 10px; gap: 4px; margin-bottom: 4px }
   #order .standing, .driver { display: none }
   .place { font-size: 21px; gap: 4px; padding: 2px 6px }
   .place span { font-size: 14px }
@@ -697,8 +684,7 @@ aside {
 }
 @media (max-width: 510px) {
   #race { top: 70px; width: 80px }
-  #online { font-size: 9px; letter-spacing: 0 }
-  #online svg, .place small { display: none }
+  .place small { display: none }
   #timing { width: 126px }
 }
 

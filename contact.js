@@ -16,13 +16,13 @@ function extent(basis, x, s) {
 // Body damage accumulates from hard hits only; light taps and paint trades
 // leave the car intact. Impacts below 4 m/s closing wear nothing.
 export function wear(p, impact) {
-  if (impact > 4) p.damage = min(1, p.damage + (impact - 4) / 60)
+  if (impact > 4 && !p.sturdy) p.damage = min(1, p.damage + (impact - 4) / 60)
 }
 
 // Test both oriented footprints. Use the shallowest penetration as the
 // contact normal, so a door rub doesn't act like a rear-end collision.
 export function contact(world, a, b) {
-  if (a.out || b.out || a.time || b.time || abs(a.s - b.s) > 6) return
+  if (a.time || b.time || abs(a.s - b.s) > 6) return
   const [dx, dz, bend] = relative(world, a.s, a.x, b)
   if (abs(dx) > 5 || abs(dz) > 5) return
   const rise = (a.y - b.y) + 0.5 * (

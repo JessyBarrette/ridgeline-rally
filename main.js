@@ -17,7 +17,7 @@ import { dustTexture } from './atmosphere.js'
 import { jumpGravity, launch } from './meadow.js'
 
 import { colors, compare, periods, difficulties, defaultDifficulty } from './grid.js'
-import { syncDriver, strategyRow, planPasses, makeField, driveCPU, receivePose, follow, relative } from './field.js'
+import { planPasses, makeField, driveCPU, relative } from './field.js'
 import { shoulder, deflect, runoffOffset } from './runoff.js'
 import { Replay, StageStats } from './replay.js'
 import { broadcast } from './broadcast.js'
@@ -26,12 +26,10 @@ import { startArch, flyover } from './gantry.js'
 import { helicopter } from './helicopter.js'
 import { contact, wear } from './contact.js'
 import { rivals } from './rivals.js'
-import { joinRoom } from './multiplayer.js'
 
 const $ = (id) => document.getElementById(id)
 const navigatorCalls = coDriver($('call'))
 const icons = {
-  players: 'M10 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM1 20v-2a6 5 0 0 1 12 0v2M16 5a3 3 0 1 1 0 6m0 3q6 0 6 6',
   orbit: 'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM5 12C-9 25 32 6 19 9',
   weather: 'M7 17a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4 4 0 0 1 0 8H7Zm1 3-1 2m6-2-1 2m6-2-1 2',
   city: 'M2 21h20M4 21V9h6v12m0-15V3h8v18m0-11h3v11M7 12v1m0 3v1m7-10v1m0 3v1m0 3v1',
@@ -303,79 +301,13 @@ let nextPlan = 0, nextBump = 0
 let difficulty = localStorage.getItem('ridgeline.difficulty')
 if (!difficulties.includes(difficulty)) difficulty = defaultDifficulty
 let solo = localStorage.getItem('ridgeline.solo') === 'true'
-let field = [], others = [], me, link, room, seat = 0, green, sent
+let field = [], others = [], me
+// Off by default; hits still shove cars around, they just leave no mark.
+let damageOn = localStorage.getItem('ridgeline.damage') === 'true'
 const drawRivals = rivals(scene, car, $('hud'))
-const live = () => green !== undefined
 const tape = new Replay()
 let stats, classificationTime
 const replay = broadcast(car, cam, tape, clock, () => menu('Stage complete'))
-const raceSeconds = () => (performance.now() - green) / 1000
-
-function leave() {
-  link?.close()
-  link = room = green = undefined
-  seat = 0
-  $('hud').classList.remove('live')
-  reset()
-}
-
-function connect(code) {
-  const name = $('driver').value.trim()
-  localStorage.setItem('ridgeline.driver', name)
-  const settings = { stage: max(stage, 0), weather: conditions.indexOf(weather), period: timeOfDay, difficulty }
-  initAudio()
-  menu('Connecting', leave)
-  link = joinRoom(settings, code, name, message => {
-    switch (message.type) {
-      case 'seat':
-        seat = message.id
-        break
-      case 'lobby':
-        room = message
-        room.host = room.players[0].id
-        menu('Race room', leave)
-        break
-      case 'load':
-        green = Infinity
-        weather = conditions[room.settings.weather]
-        timeOfDay = room.settings.period
-        $('hud').classList.add('live')
-        select(room.settings.stage)
-        initAudio()
-        // Allow a frame for the track and materials to compile before reporting ready.
-        requestAnimationFrame(() => requestAnimationFrame(() => link?.send({ type: 'ready' })))
-        break
-      case 'start':
-        green = performance.now() + message.countdown
-        break
-      case 'drive':
-        if (message.id === seat) {
-          me.time = message.time
-          if (dialog.open && finished && $('finishTime')) showResult()
-        }
-        else if (message.time || message.revision >= field[message.id].revision)
-          receivePose(field[message.id], message.pose, message.time, message.stamp)
-        break
-      case 'strategy':
-        for (const row of message.rows) {
-          const p = field[row[0]]
-          if (p?.cpu) syncDriver(p, row, world)
-        }
-        break
-      case 'contact':
-        applyContact(message.hit)
-        break
-      case 'out':
-        room.host = message.host
-        if (!message.finished) field[message.id].out = true
-        break
-    }
-  }, reason => {
-    leave()
-    menu('Multiplayer')
-    $('connection').textContent = reason
-  })
-}
 
 function showResult() {
   const duration = me.time ?? elapsed
@@ -409,12 +341,12 @@ function standings(target, results = false) {
   const place = sorted.indexOf(me) + 1
   const rows = sorted.map((p, i) => {
     const gap = Math.round(p.s - me.s)
-    const status = p.out ? 'DNF' : p.time ? clock(p.time)
+    const status = p.time ? clock(p.time)
       : results ? Math.floor(p.s) + ' m' : p === me ? (p.name === 'You' ? '—' : 'YOU') : (gap > 0 ? '+' : '') + gap + ' m'
     return `<div class="standing ${p === me ? 'mine' : ''}" style="--car:${p.color}">
       <b>${i + 1}</b><span>${p.name}${p.cpu ? ' <sub>AI</sub>' : ''}</span><strong>${status}</strong></div>`
   }).join('')
-  const markup = `<div class="place">P${place} <span>/ ${field.length}</span> <small>${live() ? 'LIVE' : 'RACE'}</small></div>${rows}`
+  const markup = `<div class="place">P${place} <span>/ ${field.length}</span> <small>RACE</small></div>${rows}`
   if (target.dataset.last !== markup) {
     target.innerHTML = markup
     target.dataset.last = markup
@@ -434,47 +366,13 @@ function impactFeedback(strength) {
   if (sound && !dialog.open) audio?.hit(strength / 15, strength > 8)
 }
 
-function applyContact([id, distance, across, speed, shove, impact, tick, revision]) {
-  const p = field[id]
-  if (p.out || p.time || revision <= p.revision) return
-  p.revision = revision
-  if (p === me) {
-    if (finished) return
-    // Correct the separation without rewinding a moving car by a full
-    // network round trip. The next drive packet acknowledges this impulse.
-    const lag = clamp(raceSeconds() - tick / 60, 0, 0.12)
-    s = clamp(distance + speed * cos(heading) * lag, 0, lengths[stage])
-    x = across + speed * sin(heading) * lag
-    v = speed
-    me.shove = shove
-    wear(me, impact)
-    impactFeedback(impact)
-    sent = -1
-  } else {
-    Object.assign(p, { s: distance, x: across, speed, shove, tick, goal: null })
-    wear(p, impact)
-    if (p.cpu) p.y = world.surface(distance, across)
-  }
-}
-
 function moveField(dt, seconds) {
-  for (const p of others) {
-    if (p.cpu) driveCPU(p, world, weather, lengths[stage], seconds)
-    else if (p.goal) follow(p, dt, seconds)
-    else if (p.revision && !p.out && !p.time) {
-      // Coast between an impact and the first acknowledged pose.
-      p.x += (p.speed * sin(p.heading) + p.shove * cos(p.heading)) * dt
-      p.s += (p.speed * cos(p.heading) - p.shove * sin(p.heading)) * dt
-      p.shove *= Math.exp(-4 * dt)
-    }
-  }
-  if (!others.length || (live() && room.host !== seat)) return
+  for (const p of others) driveCPU(p, world, weather, lengths[stage], seconds)
+  if (!others.length) return
   Object.assign(me, { s, x, y: chassisBase() + rideHeight, heading, pitch, speed: v, slide: -lateral })
   if (seconds >= nextPlan && seconds > 0) {
     planPasses(field, world, seconds)
     nextPlan = seconds + 0.2
-    if (live()) link.send({ type: 'strategy', rows: others.filter(p => p.cpu)
-      .map(strategyRow) })
   }
   for (let i = 0; i < field.length; i++) {
     const a = field[i]
@@ -482,8 +380,7 @@ function moveField(dt, seconds) {
     for (let j = i + 1; j < field.length; j++) {
       const b = field[j]
       if (b === me && finished) continue
-      if (contact(world, a, b) === undefined) continue
-      a.goal = b.goal = null
+      contact(world, a, b)
     }
   }
   if (me.touched) {
@@ -496,27 +393,13 @@ function moveField(dt, seconds) {
 }
 
 function advanceField() {
-  const seconds = live() ? max(0, raceSeconds()) : elapsed
   Object.assign(me, { s, x })
   for (const p of field) {
     if (!p.touched) continue
-    if (live() && p !== me) {
-      link.send({ type: 'contact', hit: [p.id, min(lengths[stage], p.s), p.x, p.speed,
-        p.shove, p.impact, p.cpu ? p.tick : Math.floor(seconds * 60), ++p.revision] })
-    }
     p.impact = 0
     p.touched = false
-    sent = -1
   }
-  if (live() && seconds > 0 && !me.time && (finished || seconds - sent >= 0.05)) {
-    sent = seconds
-    // Guests pivot at ground level, so lift a tipped car clear of the road.
-    const tip = car.root.rotation.z
-    link.send({ type: 'drive', revision: me.revision, pose: [s, x,
-      flip ? car.root.position.y - cos(tip) : chassisBase() + rideHeight,
-      heading, pitch, roll + tip, dialog.open ? 0 : v, Number(braking), me.shove, -lateral] })
-  }
-  if (finished && !live()) me.time = elapsed
+  if (finished) me.time = elapsed
   if (dialog.open && $('results')) {
     standings($('results'), true)
     if (finished && $('finishTime')) showResult()
@@ -530,9 +413,10 @@ function reset(showIntro = false) {
   stats = new StageStats()
   tape.clear()
   nextPlan = nextBump = 0
-  field = makeField(world, live() ? room.players : [{ id: 0, name: 'You' }],
-    world.free || (solo && !live()) ? 1 : colors.length, live() ? room.settings.difficulty : difficulty)
-  me = field[seat]
+  field = makeField(world, [{ id: 0, name: 'You' }],
+    world.free || solo ? 1 : colors.length, difficulty)
+  for (const p of field) p.sturdy = !damageOn
+  me = field[0]
   others = field.filter(p => p !== me)
   start.reset(others.length > 0, showIntro === true && !matchMedia('(prefers-reduced-motion: reduce)').matches)
   $('eventName').textContent = stages[stage] ?? ''
@@ -542,12 +426,9 @@ function reset(showIntro = false) {
   car.paint.color.set(me.color)
   s = me.s
   x = me.x
-  sent = -1
   heading = yaw = me.heading
   $('order').hidden = !others.length
   $('lights').hidden = true
-  $('online').textContent = live() ? 'Room ' + room.code : 'Multiplayer'
-  $('online').insertAdjacentHTML('afterbegin', icon('players'))
   v = elapsed = steer = lateral = shake = flash = 0
   for (const layer of [car.mud, ...car.wheels.map(w => w.layer)]) {
     layer.amount.value = 0
@@ -589,7 +470,6 @@ function recover() {
   stall = flip = 0
   brakeHold = false
   suspension(0, 0)
-  sent = -1
   if (sound) audio?.hit(0.35)
   for (let i = 0; i < 10; i++) puff()
 }
@@ -613,7 +493,6 @@ function resume() {
 function menu(type, back = resume, focusIndex = 0) {
   silence()
   clearKeys()
-  if (live()) type = finished ? 'Stage complete' : 'Live race'
   const choose = type === 'Stages'
   const forecast = type === 'Weather'
   dialog.className = choose ? 'tracks' : forecast ? 'forecast' : 'pause'
@@ -634,15 +513,13 @@ function menu(type, back = resume, focusIndex = 0) {
     buttons.push(b)
     return b
   }
-  function levelButton(current, inRoom) {
-    const label = () => 'AI difficulty · ' + current
+  function levelButton() {
+    const label = () => 'AI difficulty · ' + difficulty
     const picker = button(label(), () => {
-      current = difficulties[(difficulties.indexOf(current) + 1) % difficulties.length]
-      difficulty = current
-      localStorage.setItem('ridgeline.difficulty', current)
+      difficulty = difficulties[(difficulties.indexOf(difficulty) + 1) % difficulties.length]
+      localStorage.setItem('ridgeline.difficulty', difficulty)
       picker.textContent = label()
-      if (inRoom) link.send({ type: 'difficulty', difficulty })
-      else for (const p of field) p.difficulty = difficulty
+      for (const p of field) p.difficulty = difficulty
     })
   }
   function submenu(label, next) {
@@ -656,39 +533,7 @@ function menu(type, back = resume, focusIndex = 0) {
     b.innerHTML = `<span>${tag}</span><strong>${name}</strong><em>${details}</em>`
     return b
   }
-  if (type === 'Multiplayer') {
-    article.insertAdjacentHTML('beforeend', `<p id="connection">Up to four friends on an eight-car grid. AI fills empty seats. Car contact is enabled.</p>
-      <label>Driver name<input id="driver" maxlength="12" placeholder="Driver"></label>`)
-    $('driver').value = localStorage.getItem('ridgeline.driver') || ''
-    button('Create room', () => connect(''))
-    article.insertAdjacentHTML('beforeend', '<label>Room code<input id="code" maxlength="4" placeholder="0000" autocomplete="off"></label>')
-    button('Join room', () => {
-      const code = $('code').value.trim().toUpperCase()
-      if (/^[0-9A-F]{4}$/.test(code)) connect(code)
-      else $('connection').textContent = 'Enter the four characters shown on the host screen.'
-    })
-    button('Back', back)
-  } else if (type === 'Connecting') {
-    button('Cancel', leave)
-  } else if (type === 'Race room') {
-    const { stage, weather, period } = room.settings
-    article.querySelector('.menu-help').textContent = [stages[stage], conditions[weather].name, period].join(' / ')
-    article.firstChild.style.setProperty('--scene', image('stage' + stage))
-    article.insertAdjacentHTML('beforeend', `<small>ROOM CODE</small><h1>${room.code}</h1>
-      <p>Open this game on another device and choose Multiplayer → Join room.</p>`)
-    for (const p of room.players) {
-      const row = document.createElement('div')
-      row.className = 'standing'
-      row.style.setProperty('--car', colors[p.id])
-      row.textContent = p.name + (seat === p.id ? ' · YOU' : '') + (p === room.players[0] ? ' · HOST' : '')
-      article.append(row)
-    }
-    if (room.host === seat) {
-      button('Start race', () => link.send({ type: 'launch' }))
-      levelButton(room.settings.difficulty, true)
-    } else article.insertAdjacentHTML('beforeend', `<p>AI difficulty · ${room.settings.difficulty} · Waiting for host to start</p>`)
-    button('Leave room', leave)
-  } else if (type === 'Stage complete') {
+  if (type === 'Stage complete') {
     dialog.classList.add('finish')
     article.querySelector('small').textContent = others.length ? 'RACE RESULTS   /   ' + me.difficulty.toUpperCase() : 'STAGE COMPLETE'
     article.insertAdjacentHTML('beforeend', `<section class="summaryPanel">
@@ -699,18 +544,9 @@ function menu(type, back = resume, focusIndex = 0) {
       </section>${others.length ? '<div id="results"></div>' : ''}`)
     showResult()
     if (tape.count > 1) button('Watch replay', openReplay)
-    if (live()) button('Leave race', leave)
-    else {
-      button('Next stage', () => select((stage + 1) % stages.length))
-      button('Restart stage', reset)
-      submenu('Select stage', 'Stages')
-    }
-  } else if (live()) {
-    article.insertAdjacentHTML('beforeend', '<p>The race clock keeps running.</p>')
-    button('Continue racing', resume)
-    article.insertAdjacentHTML('beforeend', `<p>AI difficulty · ${room.settings.difficulty}</p>`)
-    article.insertAdjacentHTML('beforeend', '<div id="results"></div>')
-    button('Leave race', leave)
+    button('Next stage', () => select((stage + 1) % stages.length))
+    button('Restart stage', reset)
+    submenu('Select stage', 'Stages')
   } else if (forecast) {
     let selected = weather, period = timeOfDay
     const times = periods.map((name, i) => {
@@ -761,16 +597,24 @@ function menu(type, back = resume, focusIndex = 0) {
   } else {
     button('Resume', resume)
     button(world.free ? 'Reset car' : 'Restart stage', reset)
-    submenu('Multiplayer', 'Multiplayer')
     if (!world.free) button(solo ? 'Race with AI' : 'Solo time trial', () => {
       solo = !solo
       localStorage.setItem('ridgeline.solo', solo)
       reset()
     })
-    if (others.length) levelButton(difficulty, false)
+    if (others.length) levelButton()
     if (!world.free) button('Free Roam', () => select(-1))
     submenu('Select stage', 'Stages')
     submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
+    const damage = button(`Vehicle damage · ${damageOn ? 'On' : 'Off'}`, () => {
+      damageOn = !damageOn
+      localStorage.setItem('ridgeline.damage', damageOn)
+      damage.textContent = `Vehicle damage · ${damageOn ? 'On' : 'Off'}`
+      for (const p of field) {
+        p.sturdy = !damageOn
+        if (!damageOn) p.damage = 0
+      }
+    })
     const graphics = button(`Graphics · ${quality}`, () => {
       quality = qualityModes[(qualityModes.indexOf(quality) + 1) % qualityModes.length]
       localStorage.setItem('ridgeline.graphics', quality)
@@ -787,19 +631,12 @@ function menu(type, back = resume, focusIndex = 0) {
     if (type !== 'Stage complete') back()
   }
   dialog.onkeydown = (e) => {
-    if (document.activeElement?.tagName === 'INPUT') {
-      if (e.code === 'Enter') {
-        e.preventDefault()
-        buttons[document.activeElement.id === 'code' ? 1 : 0].click()
-      }
-      return
-    }
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault()
       if (!e.repeat) document.activeElement.click()
       return
     }
-    if (e.code === 'KeyP' && !finished && (!link || live())) {
+    if (e.code === 'KeyP' && !finished) {
       e.preventDefault()
       if (!e.repeat) resume()
       return
@@ -824,8 +661,7 @@ function menu(type, back = resume, focusIndex = 0) {
   if (!dialog.open) dialog.showModal()
   buttons[focusIndex].focus()
 }
-$('skip').onclick = () => start.skip(live())
-$('online').onclick = () => menu('Multiplayer')
+$('skip').onclick = () => start.skip()
 $('pause').onclick = () => menu('Paused')
 $('weather').onclick = () => menu('Weather')
 $('stage').onclick = () => menu('Stages')
@@ -854,16 +690,14 @@ window.onkeydown = (e) => {
   }
   if (e.code === 'Enter' && !$('skip').hidden) {
     e.preventDefault()
-    start.skip(live())
+    start.skip()
     return
   }
-  if (live() && ['KeyG', 'KeyT', 'KeyF'].includes(e.code)) return
-  if (e.code === 'KeyL') return menu('Multiplayer')
   if (e.code === 'KeyR') {
     // Mid-run the key recovers in place; a deliberate restart lives in
-    // the pause menu. Live rooms never reset locally.
+    // the pause menu.
     if (started && !finished && !world.free) return recover()
-    return live() ? undefined : reset()
+    return reset()
   }
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault()
@@ -1045,7 +879,7 @@ function physics(dt) {
   const gas = flip ? 0 : throttle(),
     brake = flip ? 0 : keys.KeyS || keys.ArrowDown ? 1 : pad.brake,
     hand = flip ? false : handbrake()
-  if (gas || brake || live() || start.enabled && start.ready) started = true
+  if (gas || brake || start.enabled && start.ready) started = true
   if (!started || finished) return
   elapsed += dt
   flash = max(0, flash - dt)
@@ -1374,7 +1208,7 @@ function hud(slipAngle) {
   const presenting = start.intro > 0.05
   $('hud').classList.toggle('presenting', presenting)
   $('intro').hidden = !presenting
-  $('skip').hidden = !presenting && (live() || !start.signal || start.ready)
+  $('skip').hidden = !presenting && (!start.signal || start.ready)
   if (!$('skip').hidden) $('skip').textContent = presenting ? 'Skip intro  ›' : 'Start now  ›'
   const lights = $('lights')
   lights.hidden = !start.signal
@@ -1435,7 +1269,7 @@ function hud(slipAngle) {
   path(-170, 0, '#ffffff80', 11)
   path(0, ahead, 'white', 11)
   for (const p of others) {
-    if (p.out || p.time || abs(p.s - s) > ahead) continue
+    if (p.time || abs(p.s - s) > ahead) continue
     const [dx, dz] = relative(world, s, x, p)
     ctx.beginPath()
     ctx.arc(dx * (world.space ? 0.9 : 3.55), dz * (world.space ? 0.9 : 1.64), 11, 0, 2 * PI)
@@ -1472,12 +1306,7 @@ function frame(now) {
   last = now
   pollPad()
   if (dialog.open || replay.active) {
-    if (live()) {
-      const seconds = max(0, raceSeconds())
-      if (!finished) elapsed = seconds
-      moveField(dt, seconds)
-      advanceField()
-    } else if (finished && others.some(p => !p.time)) {
+    if (finished && others.some(p => !p.time)) {
       // Let the rest of the field cross the line without advancing the
       // player's timer or writing to the sealed replay.
       const until = classificationTime + min(delta, 0.25)
@@ -1489,7 +1318,7 @@ function frame(now) {
       advanceField()
     }
     if (replay.active) {
-      const focus = replay.draw(min(0.25, delta), world, seat, drawRivals, quality)
+      const focus = replay.draw(min(0.25, delta), world, me.id, drawRivals, quality)
       filmCrew(world, focus.s, delta)
       sun.target.position.set(focus.x, focus.y, -focus.s)
       sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
@@ -1511,18 +1340,10 @@ function frame(now) {
   const night = timeOfDay === 'Night'
   followWeather()
   particles(dt, climate, night, gust)
-  // Low frame rates must not make a live car run in slow motion against
-  // a wall-clock field. Bound catch-up after a suspended browser tab.
   const previousSignal = start.signal
-  start.update(dt, throttle() || keys.KeyS || keys.ArrowDown || pad.brake, live() ? raceSeconds() : undefined)
+  start.update(dt, throttle() || keys.KeyS || keys.ArrowDown || pad.brake)
   if (start.signal && start.signal !== previousSignal && sound) audio?.cue(start.signal === 4)
-  let simulation = start.ready ? dt : 0
-  if (live()) {
-    const seconds = max(0, raceSeconds())
-    simulation = min(0.5, delta, max(0, seconds - elapsed))
-    elapsed = seconds - simulation
-  }
-  for (let left = simulation; left > 0; left -= 1 / 120) physics(min(left, 1 / 120))
+  for (let left = start.ready ? dt : 0; left > 0; left -= 1 / 120) physics(min(left, 1 / 120))
   world.update(s, x)
   advanceField()
   world.roadside?.update(elapsed)

@@ -3,15 +3,14 @@
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
-    "three": "^0.187.0",
-    "ws": "^8.23.0"
+    "three": "^0.187.0"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "predeploy": "npm run build -- --base /ridgeline-rally/",
     "deploy": "gh-pages -d dist --nojekyll",
-    "race": "npm run build && vite preview --host",
+    "preview": "npm run build && vite preview --host",
     "test": "node --test"
   },
   "type": "module",

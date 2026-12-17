@@ -5,7 +5,7 @@ import { makeField, planPasses, driveCPU } from './field.js'
 import { colors } from './grid.js'
 import { contact } from './contact.js'
 
-test('offline countdown waits for input and can be skipped independently of the intro', () => {
+test('countdown waits for input and can be skipped independently of the intro', () => {
   const start = new RaceStart()
   start.reset(true, true)
   start.update(5, false)
@@ -15,27 +15,13 @@ test('offline countdown waits for input and can be skipped independently of the 
   assert.equal(start.signal, 1)
   start.update(1, true)
   assert.equal(start.signal, 2)
-  start.skip(false)
+  start.skip()
   start.update(0.01, true)
   assert.equal(start.signal, 4)
   assert.ok(start.ready)
   start.reset(false, true)
   assert.equal(start.intro, 0)
   assert.ok(start.ready)
-})
-
-test('skipping a live flyover never advances green', () => {
-  const start = new RaceStart()
-  start.reset(true, true)
-  start.update(0.01, true, -Infinity)
-  start.skip(true)
-  for (const [seconds, signal] of [[-6,0], [-3,1], [-1.1,2], [-0.3,3], [0,4], [1,0]]) {
-    start.update(0.1, true, seconds)
-    start.skip(true)
-    assert.equal(start.intro, 0)
-    assert.equal(start.signal, signal)
-    assert.equal(start.ready, seconds >= 0)
-  }
 })
 
 const road = { center: () => 0, surface: () => 0, slope: () => 0, snowAt: () => 0, jumps: [] }

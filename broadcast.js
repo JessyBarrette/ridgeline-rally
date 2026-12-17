@@ -6,7 +6,7 @@ const clamp = T.MathUtils.clamp
 const cameras = ['Director', 'Chase', 'Aerial', 'Trackside', 'Photo']
 
 // Only visual objects and track streaming follow the playhead. The active
-// race field and multiplayer clock remain in the simulation.
+// race field remains in the simulation.
 export function broadcast(car, cam, tape, clock, results) {
   const $ = id => document.getElementById(id)
   const panel = $('replay')

@@ -33,7 +33,7 @@ function cornerError(p, bend, grip) {
 // Decide as a group so two drivers won't both claim the same opening.
 // Use road-relative offsets, including on a banked orbital bend.
 export function planPasses(field, world, seconds) {
-  const active = field.filter(p => !p.time && !p.out)
+  const active = field.filter(p => !p.time)
   const lane = p => p.x - world.center(p.s)
   const limit = world.space ? 94 : 69
   for (const p of active) {
@@ -84,15 +84,15 @@ export function makeField(world, players, count, difficulty = defaultDifficulty)
     const { s, lane } = grid(id)
     const human = players.find(p => p.id === id)
     const x = world.center(s) + (count === 1 ? 0 : lane)
-    return { id, color, name: human?.name.replace(/[^a-z0-9 _-]/gi, '').slice(0, 12) ?? names[id], cpu: !human, s, x,
+    return { id, color, name: human?.name ?? names[id], cpu: !human, s, x,
       difficulty, checked: -1, missed: -200, wide: 0, lane, cap: world.space ? 94 : 69, nextPass: 1.2,
       damage: 0,
       y: world.surface(s, x), heading: atan(world.slope(s)), pitch: 0, roll: 0,
-      speed: 0, brake: false, tick: 0, shove: 0, slide: 0, impact: 0, revision: 0 }
+      speed: 0, brake: false, tick: 0, shove: 0, slide: 0, impact: 0 }
   })
 }
 
-// Step on the same race clock on every client, independent of render cadence.
+// Step on the race clock, independent of render cadence.
 export function driveCPU(p, world, weather, end, seconds) {
   const tangent = world.space ? world.angle : s => atan(world.slope(s))
   const profile = profiles[p.difficulty]
@@ -141,50 +141,9 @@ export function driveCPU(p, world, weather, end, seconds) {
   }
 }
 
-export function receivePose(p, pose, time, stamp = 0) {
-  const [s, x, y, heading, pitch, roll, speed, brake, shove = 0, slide = 0] = pose
-  p.goal = { s, x, y, heading, pitch, roll, speed, shove, slide }
-  p.stamp = stamp
-  p.brake = !!brake
-  p.time = time
-}
-
-export function follow(p, dt, seconds = 0) {
-  if (!p.goal) return
-  const g = p.goal
-  const age = min(0.18, max(0, seconds - p.stamp))
-  const side = g.shove + g.slide
-  const ds = g.speed * cos(g.heading) - side * sin(g.heading)
-  const dx = g.speed * sin(g.heading) + side * cos(g.heading)
-  const weight = p.time || abs(g.s - p.s) > 15 ? 1 : 1 - Math.exp(-dt * 20)
-  for (const key in g) {
-    const rate = key === 's' ? ds : key === 'x' ? dx : 0
-    if (!p.time && age < 0.18) p[key] += rate * dt
-    const target = g[key] + (p.time ? 0 : age * rate)
-    p[key] += (target - p[key]) * weight
-  }
-}
-
 export function relative(world, s, x, p) {
   if (!world.space) return [p.x - x, s - p.s, 0]
   const [dx, dz] = world.mapPoint(s, p.s - s, x)
   const a = world.angle(p.s) - world.angle(s)
   return [dx + p.x * cos(a), dz + p.x * sin(a), a]
-}
-
-// Refresh each AI's reference position with its decisions. Replaying the
-// intervening 60 Hz steps prevents packet delay accumulating over a stage.
-export function strategyRow(p) {
-  const mm = n => Math.round(n * 1000)
-  return [p.id, p.lane, mm(p.cap), mm(p.nextPass), p.tick, mm(p.s), mm(p.x),
-    mm(p.speed), mm(p.heading), mm(p.shove), p.checked, p.missed, p.wide, mm(p.time || 0), mm(p.damage)]
-}
-
-export function syncDriver(p, row, world) {
-  const [, lane, cap, next, tick, distance, across, speed, angle, shove, checked, missed, wide, time, damage] = row
-  Object.assign(p, { lane, cap: cap / 1000, nextPass: next / 1000, checked, missed, wide, damage: damage / 1000 })
-  if (p.air && !time) return
-  Object.assign(p, { tick, s: distance / 1000, x: across / 1000, speed: speed / 1000,
-    heading: angle / 1000, shove: shove / 1000, time: time ? time / 1000 : undefined })
-  p.y = world.surface(p.s, p.x)
 }

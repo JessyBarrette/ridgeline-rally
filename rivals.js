@@ -79,7 +79,7 @@ export function rivals(scene, car, hud) {
       const p = others[index]
       root.visible = false
       tag.hidden = true
-      if (!p || p.out || p.time || p.s - s > 155 || p.s - s < -45) return
+      if (!p || p.time || p.s - s > 155 || p.s - s < -45) return
       const [dx, dz, angle] = relative(world, s, x, p)
       const distance = Math.hypot(dx, dz)
       if (distance < closest) {

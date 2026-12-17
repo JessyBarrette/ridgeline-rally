@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeField, driveCPU, relative, follow, receivePose } from './field.js'
+import { makeField, driveCPU, relative } from './field.js'
 import { compare } from './grid.js'
 
 const road = { center: () => 0, slope: () => 0, surface: () => 0, snowAt: () => 0, jumps: [] }
@@ -19,20 +19,14 @@ test('race clock reproduces AI across render rates and limits finish progress', 
   assert.ok(driver.time > 10 && driver.time < 120)
 })
 
-test('finish time precedes progress and disconnects rank last', () => {
-  const field = [{ s: 4 }, { s: 10, time: 6 }, { s: 10, time: 3 }, { s: 9, out: true }, { s: 7 }]
-  assert.deepEqual(field.sort(compare).map(p => p.time ?? p.s), [3, 6, 7, 4, 9])
+test('finish time precedes progress', () => {
+  const field = [{ s: 4 }, { s: 10, time: 6 }, { s: 10, time: 3 }, { s: 7 }]
+  assert.deepEqual(field.sort(compare).map(p => p.time ?? p.s), [3, 6, 7, 4])
 })
 
-test('remote updates interpolate and finish snaps to the line', () => {
-  const p = makeField(road, [{ id: 0, name: 'Sam' }], 4)[0]
-  const pose = [10, 3, 0, 0, 0, 0, 20, 1]
-  receivePose(p, pose, null)
-  follow(p, 0.016)
-  assert.ok(p.s > 0 && p.s < 10 && p.brake)
-  receivePose(p, pose, 1)
-  follow(p, 0.016)
-  assert.equal(p.s, 10)
+test('relative positions follow the orbit track', () => {
+  const p = makeField(road, [], 4)[0]
+  Object.assign(p, { s: 10, x: 3 })
   const orbit = { space: true, mapPoint: () => [5, -8], angle: s => s * Math.PI / 20 }
   const [dx, dz] = relative(orbit, 0, 0, p)
   assert.equal(dx, 5)

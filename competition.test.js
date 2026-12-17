@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeField, planPasses, driveCPU, strategyRow, syncDriver } from './field.js'
+import { makeField, planPasses, driveCPU } from './field.js'
 import { difficulties } from './grid.js'
 import { contact } from './contact.js'
 
@@ -63,18 +63,3 @@ for (const [name, track] of [['straight', road], ['bends', bends]]) {
     }
   })
 }
-
-test('delayed AI decisions converge without accumulating distance error', () => {
-  const [host] = makeField(bends, [], 1)
-  const guest = { ...host }
-  for (let tick = 1; tick <= 1800; tick++) {
-    if (tick % 12 === 1) {
-      host.cap = tick % 120 < 60 ? 24 : 40
-      const row = strategyRow(host)
-      driveCPU(guest, bends, { grip: 1 }, 2000, (tick + 7) / 60)
-      syncDriver(guest, row, bends)
-    }
-    for (const p of [host, guest]) driveCPU(p, bends, { grip: 1 }, 2000, tick / 60)
-    assert.ok(Math.abs(host.s - guest.s) < 0.02)
-  }
-})

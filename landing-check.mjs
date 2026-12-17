@@ -7,6 +7,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
+  await page.addInitScript(() => localStorage.setItem('ridgeline.damage', 'true'))
   await page.addInitScript(() => Object.defineProperty(navigator, 'getGamepads', { value: () => [] }))
   await page.route('**/main.js*', async route => {
     const response = await route.fetch()
@@ -136,7 +137,7 @@ try {
       }
       window.step = step
       window.state = () => ({ flip, v, x, s, tip: car.root.rotation.z, offset: x - world.center(s),
-        stage, steer, notice: $('notice').textContent, taped: tape.sample(tape.end)?.cars[seat].tip })
+        stage, steer, notice: $('notice').textContent, taped: tape.sample(tape.end)?.cars[me.id].tip })
     ` })
   })
   await page.goto(process.env.RACE_URL || 'http://localhost:5173')

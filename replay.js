@@ -26,7 +26,7 @@ export class Replay {
       this.count--
     }
     const snapshot = cars.map(p => ({
-      id: p.id, name: p.name, color: p.color, brake: p.brake, out: p.out, time: p.time,
+      id: p.id, name: p.name, color: p.color, brake: p.brake, time: p.time,
       s: p.s, x: p.x, y: p.y, heading: p.heading, pitch: p.pitch, roll: p.roll, tip: p.tip || 0,
       damage: p.damage || 0, speed: p.speed, spin: p.spin || 0,
     }))

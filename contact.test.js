@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { contact, wear } from './contact.js'
-import { makeField, driveCPU, strategyRow, syncDriver } from './field.js'
+import { makeField, driveCPU } from './field.js'
 
 const world = { center: () => 0, slope: () => 0, surface: () => 0, jumps: [], snowAt: () => 0 }
 function pair() {
@@ -53,16 +53,13 @@ test('heading rotates contact axes, including on the orbit track', () => {
   assert.ok(contact(orbit, c, d) > 18)
 })
 
-test('clear passes, jumps, retired and finished cars do not collide', () => {
+test('clear passes, jumps and finished cars do not collide', () => {
   const [a,b] = pair()
   assert.equal(contact(world, a, b), undefined)
   b.x = a.x
   b.y = 2.2
   assert.equal(contact(world, a, b), undefined)
   b.y = 0
-  b.out = true
-  assert.equal(contact(world, a, b), undefined)
-  b.out = false
   b.time = 10
   assert.equal(contact(world, a, b), undefined)
 })
@@ -80,6 +77,16 @@ test('body damage accumulates from hard hits only and caps out', () => {
   assert.equal(a.damage, 1)
 })
 
+test('a sturdy car takes the hit without damage', () => {
+  const [a,b] = pair()
+  a.sturdy = b.sturdy = true
+  b.x = a.x
+  b.s += 3.8
+  assert.equal(contact(world, a, b), 20)
+  assert.equal(a.damage + b.damage, 0)
+  assert.ok(b.speed > 10)
+})
+
 test('a hard collision damages both cars, a light rub does not', () => {
   const [a,b] = pair()
   b.x = a.x
@@ -94,19 +101,13 @@ test('a hard collision damages both cars, a light rub does not', () => {
   assert.equal(c.damage + d.damage, 0)
 })
 
-test('a damaged AI loses pace and damage travels in strategy rows', () => {
+test('a damaged AI loses pace', () => {
   const clean = makeField(world, [], 1)
   const hurt = makeField(world, [], 1)
   hurt[0].damage = 0.5
   for (let tick = 1; tick <= 600; tick++)
     for (const p of [clean[0], hurt[0]]) driveCPU(p, world, { grip: 1 }, 2000, tick / 60)
   assert.ok(hurt[0].s < clean[0].s - 15)
-  const row = strategyRow(hurt[0])
-  assert.equal(row.length, 15)
-  assert.equal(row[14], 500)
-  hurt[0].damage = 0
-  syncDriver(hurt[0], row, world)
-  assert.equal(hurt[0].damage, 0.5)
 })
 
 test('a punctured tyre slows an AI clearly but never cripples it', () => {
