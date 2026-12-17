@@ -108,3 +108,14 @@ test('a damaged AI loses pace and damage travels in strategy rows', () => {
   syncDriver(hurt[0], row, world)
   assert.equal(hurt[0].damage, 0.5)
 })
+
+test('a punctured tyre slows an AI clearly but never cripples it', () => {
+  const moderate = makeField(world, [], 1)
+  const punctured = makeField(world, [], 1)
+  moderate[0].damage = 0.5
+  punctured[0].damage = 0.85
+  for (let tick = 1; tick <= 600; tick++)
+    for (const p of [moderate[0], punctured[0]]) driveCPU(p, world, { grip: 1 }, 2000, tick / 60)
+  assert.ok(punctured[0].s < moderate[0].s * 0.9)
+  assert.ok(punctured[0].s > moderate[0].s * 0.5)
+})

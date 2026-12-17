@@ -349,6 +349,7 @@ export function buggy(reflections) {
   for (let i = -3; i <= 3; i++)
     box(dark, i * 0.062, 1.077, 1.813, 0.033, 0.055, 0.015).rotation.z = -0.28
   const wing = new T.Group()
+  wing.name = 'wing'
   body.add(wing)
   parent = wing
   wing.position.set(0, 1.51, 1.6)
@@ -374,5 +375,5 @@ export function buggy(reflections) {
   for (const s of [-1, 1]) box(paint, s * 0.98, 0, 0, 0.04, 0.2, 0.46).rotation.x = -0.12
   batch(wing)
   batch(body)
-  return { root, body, wheels, mud, halo, lamp, paint }
+  return { root, body, wheels, mud, halo, lamp, paint, wing }
 }

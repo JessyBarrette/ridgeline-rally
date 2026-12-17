@@ -142,6 +142,7 @@ probe.coordinateSystem = renderer.coordinateSystem
 probe.updateCoordinateSystem()
 let reflectionFace = 0
 const car = buggy(reflectionMap.texture)
+const punctureWheel = car.wheels.find(w => w.z < 0 && w.s < 0)
 const roost = createRoost(scene)
 const start = new RaceStart()
 const arch = startArch(scene)
@@ -1000,7 +1001,8 @@ function physics(dt) {
   const margin = world.free || world.space || stage === 3 ? null : shoulder(world, offset, v)
   const off = margin && abs(offset) > 4.7
   const surface = surfaceAt(world, s, weather)
-  const grip = flight ? 0 : surface.grip * weatherGrip(surface, weather) * (margin?.grip ?? 1)
+  const punctured = me.damage > 0.7
+  const grip = (flight ? 0 : surface.grip * weatherGrip(surface, weather) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1)
   const target = clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
   steer += (target - steer) * min(1, dt * 7)
   const dir = Math.sign(v),
@@ -1014,7 +1016,8 @@ function physics(dt) {
   const resistance =
     0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + 9.81 * grade * dir)
   const oldV = v
-  v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10, (world.space ? 94 : 69) * (1 - 0.14 * me.damage))
+  v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10,
+    (world.space ? 94 : 69) * (1 - 0.14 * me.damage) * (punctured ? 0.82 : 1))
   if (hand && speed < 0.2) v = 0
   // Break rear traction under power or with a handbrake tap. Rebuild grip
   // progressively so countersteering can catch the slide before it snaps back.
@@ -1045,6 +1048,9 @@ function physics(dt) {
   const rearGrip = grip * surface.bite * (6.6 - 5.35 * drift) + counter * 3.4
   lateral += (v * turnRate * (1 + 0.65 * drift) - lateral * rearGrip) * dt
   lateral -= weather.wind * gust * min(speed / 20, 1) * 0.17 * dt
+  // A puncture drags its corner: a tug that grows with speed, so it pulls
+  // in corners and at pace but never shoves a slow or stopped car.
+  if (punctured) lateral -= min(speed / 18, 1) * 2.2 * dt
   lateral = clamp(lateral, -speed * 0.78, speed * 0.78)
   const previous = s, previousX = x
   // Sliding redirects velocity rather than adding speed.
@@ -1153,13 +1159,16 @@ function renderCar(dt, slipAngle) {
   car.body.position.y = rideHeight - pivot - 0.08 * me.damage
   car.body.rotation.set(pitch, 0, roll + 0.05 * me.damage * (me.id % 2 || -1))
   car.body.updateMatrix()
+  car.wing.rotation.x = max(0, me.damage - 0.55) * 1.5
+  car.wing.visible = me.damage < 1
   world.contactShadow.set(x, -s, cos(heading), sin(heading))
   world.shadowStrength.value = flight ? 1 / (1 + 2.5 * max(0, rideHeight)) : 1
   world.brakeGlow.value = world.shadowStrength.value * (braking ? 1 : 0.15)
   car.halo.opacity = braking ? 1.4 : 0.36
   car.lamp.color.setRGB(braking ? 6 : 1.3, braking ? 0.14 : 0.027, 0.006)
   for (const { hub, tire, z, s: side, contact, articulate } of car.wheels) {
-    hub.rotation.y = z < 0 ? -steer * 0.43 : 0
+    hub.rotation.y = (z < 0 ? -steer * 0.43 : 0) +
+      (me.damage > 0.7 && hub === punctureWheel.hub ? sin(elapsed * 33) * 0.05 : 0)
     const neutral = rideHeight - z * Math.tan(pitch) + side * 1.15 * Math.tan(roll)
     const travel = max(contact - neutral, flight ? -0.24 : -0.46)
     hub.rotation.z = side * (0.033 + clamp(travel, -0.46, 0.43) * 0.22)
@@ -1278,6 +1287,7 @@ function hud(slipAngle) {
     $('progress').style.width = (s / lengths[stage]) * 100 + '%'
   }
   $('speed').textContent = Math.round(abs(v) * 3.6)
+  $('speed').style.color = me.damage > 0.7 ? '#ff6a52' : ''
   $('gear').textContent = gear
   $('notice').textContent =
     flight
@@ -1286,7 +1296,9 @@ function hud(slipAngle) {
         ? (x > world.center(s) ? '‹  ROAD LEFT' : 'ROAD RIGHT  ›')
         : drift > 0.35 && abs(slipAngle) > 0.22
           ? `DRIFT  ${Math.round(abs(slipAngle) * 180 / PI)}°`
-          : ''
+          : me.damage > 0.7
+            ? 'PUNCTURED TYRE'
+            : ''
   ticks.forEach((line, j) =>
     line.setAttribute('stroke', j >= 47 ? '#ff492c' : j < rpm * 54 ? '#ffda1a' : '#ffffffbc'),
   )

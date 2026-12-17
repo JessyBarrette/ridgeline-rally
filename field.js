@@ -105,7 +105,8 @@ export function driveCPU(p, world, weather, end, seconds) {
     const error = cornerError(p, bend, grip)
     deviation = p.wide * error * (p.wide * p.lane > 0 ? 1.35 : 0.48)
     const push = profile.speed * (pace[p.id] + 0.06 * sin(t * 0.63 + p.id * 2))
-    const limit = (world.space ? 91 : world.trial ? 31 : 62) * push * Math.sqrt(grip) * (1 - 0.16 * p.damage)
+    const limit = (world.space ? 91 : world.trial ? 31 : 62) * push * Math.sqrt(grip) *
+      (1 - 0.16 * p.damage) * (p.damage > 0.7 ? 0.72 : 1)
     const target = min(p.cap, limit * (1 - error * 0.38) / (1 + abs(bend) * profile.braking))
     p.brake = p.speed > target + 1
     p.speed += max(-24 * grip * step, min(target - p.speed,
