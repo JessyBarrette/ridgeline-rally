@@ -1,3 +1,5 @@
+import { createMusic } from './music.js'
+
 // Synthesize a multi-cycle exhaust recording. Unequal pulse lengths and
 // filtered turbulence keep the engine from sounding like a pitched buzzer.
 function exhaust(ctx, bank) {
@@ -33,8 +35,10 @@ export function createSound() {
   limiter.attack.value = 0.004
   limiter.release.value = 0.18
   master.connect(limiter).connect(ctx.destination)
-  const bus = ctx.createGain()
+  const bus = ctx.createGain(), score = ctx.createGain()
   bus.connect(master)
+  score.connect(master)
+  const levels = { master: 1, effects: 1, music: 0.4 }
   const delay = ctx.createDelay(),
     echo = ctx.createGain()
   delay.delayTime.value = 0.087
@@ -70,6 +74,18 @@ export function createSound() {
   const squeal = layer(noise, 'bandpass', 1250, 0, 35)
   const rumble = layer(noise, 'lowpass', 105)
   const surf = layer(noise, 'lowpass', 950, 0.76)
+  const turbo = layer(noise, 'bandpass', 3000, 0.1, 22)
+  const downpour = layer(noise, 'highpass', 2600, 0, 0.4)
+  const gale = layer(noise, 'bandpass', 420, -0.3, 1.6)
+  const crowd = [layer(noise, 'bandpass', 900, -0.2, 1.1), layer(noise, 'bandpass', 1500, 0.2, 1.8)]
+  // Straight-cut gears sing in proportion to road speed within each gear.
+  const whine = ctx.createOscillator(), whineLevel = ctx.createGain(), whineTone = ctx.createBiquadFilter()
+  whine.type = 'triangle'
+  whineLevel.gain.value = 0
+  whineTone.frequency.value = 2600
+  whine.connect(whineTone).connect(whineLevel).connect(bus)
+  whine.start()
+  const music = createMusic(ctx, score, noise)
   const smooth = (param, value, t = 0.045) => param.setTargetAtTime(value, ctx.currentTime, t)
   function burst(hz, level, duration, pan = 0) {
     const now = ctx.currentTime
@@ -89,8 +105,20 @@ export function createSound() {
   }
   let lastGear = 'N',
     shift = 0,
-    nextStone = 0
+    nextStone = 0,
+    boost = 0,
+    lastGas = 0,
+    nextPop = 0,
+    pops = 0,
+    gap = null,
+    closing = 0,
+    lastTime = 0
   return {
+    setLevels(next) {
+      Object.assign(levels, next)
+      smooth(bus.gain, levels.effects)
+      smooth(score.gain, levels.music * 0.8)
+    },
     resume() {
       if (ctx.state === 'suspended') ctx.resume()
     },
@@ -118,9 +146,13 @@ export function createSound() {
       burst(195, 5 * power, 0.38)
       burst(crash ? 4200 : 1400, power * (crash ? 1.1 : 0.6), 0.22)
     },
-    update({ speed, gear, rpm, gas, slip, air, travel, stage, view, opponent, revving }) {
+    update({ speed, gear, rpm, gas, slip, air, travel, stage, view, opponent, revving,
+      pitch = 1, spool = 0, rain = 0, gust = 0, cheer = 0, cheerSide = 0, echoes, energy = 0 }) {
       const city = stage === 3,
-        now = ctx.currentTime
+        now = ctx.currentTime,
+        elapsed = Math.min(0.2, Math.max(0.001, now - lastTime))
+      lastTime = now
+      music.update(energy)
       if (typeof lastGear === 'number' && typeof gear === 'number' && gear !== lastGear) {
         burst(540, 0.8, 0.094)
         if (gear > lastGear) shift = now + 0.095
@@ -130,17 +162,48 @@ export function createSound() {
       const fast = Math.min(speed / 60, 1)
       const spin = revving ? rpm : typeof gear === 'number' ? rpm * 0.61 + (gear > 1 ? 0.27 : 0.11) : rpm * 0.82
       const revs = 0.34 + spin * 1.96 + (air && gas ? 0.42 : 0) + 0.012 * Math.sin(now * 21)
-      smooth(master.gain, view === 2 ? 0.68 : 0.8)
-      smooth(echo.gain, city ? 0.245 : 0.042)
+      smooth(master.gain, (view === 2 ? 0.68 : 0.8) * levels.master)
+      // Towers answer quickly; canyon walls answer late and softly.
+      smooth(echo.gain, echoes ? echoes.level : 0.042)
+      smooth(delay.delayTime, echoes ? echoes.delay : 0.087, 0.3)
       for (const layer of [left, right]) {
-        smooth(layer.rate, revs * (layer === left ? 1 : 1.012), 0.061)
-        smooth(layer.hz, 310 + revs * 260 + throttle * 710)
+        smooth(layer.rate, revs * pitch * (layer === left ? 1 : 1.012), 0.061)
+        smooth(layer.hz, (310 + revs * 260 + throttle * 710) * (0.6 + 0.4 * pitch))
         smooth(layer.volume, 0.24 + 0.28 * throttle)
       }
       smooth(rival.volume, opponent ? 0.31 * (1 - opponent.distance / 42) ** 2 : 0)
       if (opponent) {
-        smooth(rival.rate, 0.54 + Math.abs(opponent.speed) * 0.028)
+        // Doppler from the change in distance. A jump means a different car.
+        const rate = gap === null || Math.abs(opponent.distance - gap) > 3 ? 0 : (opponent.distance - gap) / elapsed
+        closing += (rate - closing) * Math.min(1, elapsed * 8)
+        const doppler = 340 / (340 + Math.max(-110, Math.min(110, closing * 1.6)))
+        gap = opponent.distance
+        smooth(rival.rate, (0.54 + Math.abs(opponent.speed) * 0.028) * doppler)
         smooth(rival.pan, Math.tanh(opponent.dx / 5))
+      } else gap = null
+      // The turbo spools under load, then vents when the throttle shuts.
+      boost += ((gas && rpm > 0.35 ? rpm : 0) - boost) * Math.min(1, elapsed * (gas ? 1.6 : 6))
+      smooth(turbo.hz, 2200 + 5200 * boost)
+      smooth(turbo.volume, spool * boost ** 2 * 1.5)
+      if (lastGas > 0.5 && gas < 0.2 && speed > 8) {
+        if (spool && boost > 0.45) burst(5200, spool * boost * 1.3, 0.28)
+        pops = 2 + Math.floor(Math.random() * 4)
+      }
+      lastGas = gas
+      if (pops && now > nextPop) {
+        pops--
+        burst(700 + Math.random() * 500, 1.1 + Math.random() * 1.4, 0.07, Math.random() - 0.5)
+        nextPop = now + 0.05 + Math.random() * 0.12
+      }
+      const ratio = typeof gear === 'number' ? 1.5 - gear * 0.13 : 1.4
+      smooth(whine.frequency, 90 + speed * 26 * ratio)
+      smooth(whineLevel.gain, view === 2 ? 0.02 * fast + 0.012 * gas * fast : 0.012 * fast)
+      smooth(downpour.volume, rain * (view === 2 ? 0.16 : 0.11), 0.4)
+      smooth(gale.volume, gust * 0.4, 0.3)
+      smooth(gale.hz, 340 + 260 * gust, 0.5)
+      for (const [i, voice] of crowd.entries()) {
+        smooth(voice.volume, cheer * (i ? 0.2 : 0.34) * (0.8 + 0.2 * Math.sin(now * (5 + i * 2.7))), 0.12)
+        smooth(voice.pan, Math.max(-1, Math.min(1, cheerSide * 0.8 + (i ? 0.2 : -0.2))))
       }
       smooth(intake.hz, 235 + revs * 310)
       smooth(intake.volume, 0.34 * throttle * spin)

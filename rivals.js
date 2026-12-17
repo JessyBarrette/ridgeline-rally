@@ -2,7 +2,9 @@ import * as T from 'three'
 import { relative } from './field.js'
 
 import { colors } from './grid.js'
-import { batch, panelsOf, loosen } from './buggy.js'
+import { batch, panelsOf, loosen, dress } from './buggy.js'
+import { numberPlate } from './shells.js'
+import { vehicles } from './garage.js'
 
 // Four batches replace the suspension, tread and cockpit detail at a distance.
 function distantBuggy() {
@@ -44,7 +46,7 @@ function distantBuggy() {
 export function rivals(scene, car, hud) {
   car.wheels.forEach(w => w.articulate())
   const low = distantBuggy()
-  const models = Array.from({ length: colors.length - 1 }, () => {
+  const models = Array.from({ length: colors.length - 1 }, (_, index) => {
     const far = low.group.clone()
     const paint = low.paint.clone(), lamp = low.lamp.clone()
     for (const node of far.children) {
@@ -62,6 +64,9 @@ export function rivals(scene, car, hud) {
       if (!materials.has(mat)) materials.set(mat, mat.clone())
       node.material = materials.get(mat)
     })
+    // The field mixes all four bodies, each with its own race number.
+    dress(root, vehicles[index % vehicles.length].id)
+    materials.get(car.numberMat).map = numberPlate([12, 27, 3, 88, 41, 19, 64][index]).map
     const tires = car.wheels.map(w => root.children[car.root.children.indexOf(w.hub)].children[0])
     root.visible = false
     scene.add(root)

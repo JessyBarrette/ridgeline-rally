@@ -843,3 +843,94 @@ dialog.finish {
   background: repeating-conic-gradient(#fff6 0 25%, transparent 0 50%) 0 / 32px 32px;
   mask-image: linear-gradient(90deg, transparent, black);
 }
+
+/* Garage, career and audio */
+.inGarage #hud { visibility: hidden }
+dialog.garage {
+  margin: auto clamp(12px, 3vw, 48px) auto auto;
+  width: min(400px, 94vw);
+  max-height: 94dvh;
+  padding: 20px;
+  touch-action: none;
+}
+dialog.garage article { touch-action: pan-y }
+dialog.garage::backdrop { background: none; backdrop-filter: none; cursor: grab }
+.garage article, .pause.wide article {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.garage article > *, .pause.wide article > :is(header, p, button:first-of-type) { grid-column: 1 / -1 }
+.garage article > .half { grid-column: span 1 }
+.garage article button, .pause.wide article button { margin: 0; font-size: 18px; padding: 10px 6px }
+.pause.wide { width: min(560px, 94%) }
+.pause.wide article button { font-size: 21px }
+.garage header { display: none }
+.garage article button:first-of-type { background: var(--yellow); color: #141b24; font-size: 23px }
+article button:disabled { opacity: 0.45; cursor: not-allowed }
+.carName { display: grid; grid-template-columns: 1fr auto; text-align: left; align-items: end }
+.carName strong { font: italic 800 44px/1 'Barlow Condensed', sans-serif; text-transform: uppercase }
+.carName em, .wallet span { color: var(--yellow); font: italic 800 24px 'Barlow Condensed', sans-serif }
+.carName span { grid-row: 2; color: #b7c8d4; font-size: 14px }
+.bars { display: grid; gap: 5px; font-size: 13px; text-align: left }
+.bars div { display: grid; grid-template-columns: 100px 1fr; align-items: center }
+.bars i { height: 7px; border-radius: 4px; background: linear-gradient(90deg, var(--yellow) var(--score), #ffffff1f var(--score)) }
+.swatch::after {
+  content: '';
+  display: inline-block;
+  width: 34px;
+  height: 15px;
+  margin-left: 10px;
+  border-radius: 3px;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px #fff8;
+}
+:is(.garage, .pause) label { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 15px; text-align: left }
+.pause label { margin-top: 14px }
+:is(.garage, .pause) input[type=range] { flex: 1; min-width: 0; width: auto; padding: 0; border: 0; background: none; accent-color: var(--yellow); height: 26px }
+:is(.garage, .pause) input:focus-visible { outline: 3px solid white; outline-offset: 2px }
+label output { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums }
+.wallet { display: flex; justify-content: space-between; align-items: center; margin-top: 12px }
+.wallet em { color: #b7c8d4; font: 600 14px Barlow }
+article .cup { display: grid; grid-template-columns: 1fr auto; text-align: left; padding: 9px 14px; text-transform: none }
+.cup strong { font-size: 22px; text-transform: uppercase; font-weight: inherit }
+.cup span { grid-row: 2; font: 500 13px Barlow; opacity: 0.85 }
+.cup em { grid-row: 1 / 3; grid-column: 2; align-self: center; font: 700 14px Barlow }
+.pause article .cup:first-of-type:not(:disabled) em { color: inherit }
+.points { margin-top: 10px; font-size: 14px; font-variant-numeric: tabular-nums }
+.points div { display: grid; grid-template-columns: 26px 1fr auto; text-align: left; padding: 3px 10px; border-left: 3px solid transparent }
+.points .mine { background: var(--yellow); color: #141b24 }
+.points .rival { border-color: #ff5a42; background: #ff5a4222 }
+#record { margin-bottom: 12px; color: var(--yellow); font-size: 14px }
+.sector b.best { color: #c48bff }
+.payout { grid-column: 1 / -1; background: #0b131c; border-radius: 6px; padding: 12px 20px }
+.payout div { display: flex; justify-content: space-between; padding: 3px 0 }
+.payout .total { border-top: 1px solid #ffffff24; margin-top: 5px; padding-top: 8px; color: var(--yellow) }
+#call { position: relative }
+#call b {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 700 14px Barlow;
+  color: white;
+  text-shadow: 0 1px 4px #000;
+}
+#call.silent b { display: none }
+#delta { display: block; text-align: center; margin-top: 4px; font: italic 800 22px 'Barlow Condensed', sans-serif; color: #ff7a62; font-variant-numeric: tabular-nums }
+#delta.ahead { color: #67ee9a }
+#delta[hidden] { display: none }
+#weather:disabled { opacity: 0.4 }
+@media (max-width: 759px) {
+  dialog.garage { margin: auto auto 8px; max-height: 56dvh }
+  .carName strong { font-size: 32px }
+}
+
+/* Main menu */
+:is(.inGarage, .titled) #hud { visibility: hidden }
+dialog.title { margin: auto auto auto clamp(12px, 6vw, 96px); background: #0d151ed9 }
+.titled dialog.title::backdrop { background: linear-gradient(90deg, #04091099, transparent 70%); backdrop-filter: none }
+@media (max-width: 759px) {
+  dialog.title { margin: auto }
+}

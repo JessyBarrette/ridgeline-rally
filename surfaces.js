@@ -65,6 +65,18 @@ export function coat(layer, finish, distance, dt, raining, tire) {
   layer.amount.value = Math.min(total, Math.max(remaining, finish.limit))
 }
 
+const kinds = new Map([[asphalt, 'tarmac'], [gravel, 'gravel'], [mud, 'mud'], [sand, 'sand'],
+  [packedSand, 'sand'], [powder, 'snow'], [ice, 'ice']])
+// What the fitted tyre and chassis make of the ground, blended as it soaks.
+export function tyreGrip(world, s, weather, spec) {
+  const on = wet => {
+    const kind = kinds.get(groundAt(world, s, wet))
+    return spec.tyre[kind] * (kind === 'tarmac' || kind === 'ice' ? 1 : spec.loose)
+  }
+  const wet = Number(weather.wet || 0), dry = on(0)
+  return wet ? dry + (on(1) - dry) * wet : dry
+}
+
 export function weatherGrip(surface, weather) {
   if (surface.sandy || weather.wet && surface === packedSand) return 1
   if (weather.name === 'Snowstorm' && (surface === powder || surface === ice)) return Math.max(0.9, weather.grip)

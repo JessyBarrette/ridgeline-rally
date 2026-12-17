@@ -4,19 +4,25 @@ import '@fontsource/barlow-condensed/latin-800-italic.css'
 import './style.css'
 import * as T from 'three'
 import { buggy, loosen } from './buggy.js'
+import { tune, paints } from './garage.js'
+import { cupOf, finishRound, recordTime } from './career.js'
+import { loadSave, writeSave } from './save.js'
+import { showroom } from './showroom.js'
+import { Recording, loadGhost, saveGhost, ghostCar } from './ghost.js'
+import { garageMenu, careerMenu, audioMenu, credits } from './menus.js'
 import { createRoost } from './roost.js'
 import { createSound } from './sound.js'
 import { readPad, supported } from './gamepad.js'
 import { landscape, stages, lengths } from './world.js'
 import { conditions, conditionAt, cloudOf, rainOf, precipitation } from './weather.js'
 import { waterDrag } from './puddles.js'
-import { coDriver } from './codriver.js'
-import { surfaceAt, weatherGrip, finishAt, coat } from './surfaces.js'
+import { coDriver, speak } from './codriver.js'
+import { surfaceAt, weatherGrip, tyreGrip, finishAt, coat } from './surfaces.js'
 import { cinema, lightProbe } from './cinema.js'
 import { dustTexture } from './atmosphere.js'
 import { jumpGravity, launch } from './meadow.js'
 
-import { colors, compare, periods, difficulties, defaultDifficulty } from './grid.js'
+import { colors, names, compare, periods, difficulties, defaultDifficulty } from './grid.js'
 import { planPasses, makeField, driveCPU, relative } from './field.js'
 import { shoulder, deflect, runoffOffset } from './runoff.js'
 import { Replay, StageStats } from './replay.js'
@@ -28,7 +34,8 @@ import { contact, wear } from './contact.js'
 import { rivals } from './rivals.js'
 
 const $ = (id) => document.getElementById(id)
-const navigatorCalls = coDriver($('call'))
+const save = loadSave()
+const navigatorCalls = coDriver($('call'), text => sound && speak(text, save.audio.voice * save.audio.master))
 const icons = {
   orbit: 'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM5 12C-9 25 32 6 19 9',
   weather: 'M7 17a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4 4 0 0 1 0 8H7Zm1 3-1 2m6-2-1 2m6-2-1 2',
@@ -291,11 +298,15 @@ let audio,
   sound = true
 function initAudio() {
   if (!sound) return
-  audio ??= createSound()
+  if (!audio) {
+    audio = createSound()
+    audio.setLevels(save.audio)
+  }
   audio.resume()
 }
 function silence() {
   audio?.mute()
+  window.speechSynthesis?.cancel()
 }
 let nextPlan = 0, nextBump = 0
 let difficulty = localStorage.getItem('ridgeline.difficulty')
@@ -305,6 +316,55 @@ let field = [], others = [], me
 // Off by default; hits still shove cars around, they just leave no mark.
 let damageOn = localStorage.getItem('ridgeline.damage') === 'true'
 const drawRivals = rivals(scene, car, $('hud'))
+const drawGhost = ghostCar(scene, car)
+const garage = showroom(car, scene, cam)
+const setup = () => event ? { ...save.garage, car: save.career.car } : save.garage
+let spec, titled = false
+// A career round borrows the weather and time of day, then puts them back.
+let event = null, outcome = null, recoveries = 0, run = new Recording(), ghost = null, redraw = false
+function mainMenu() {
+  // Reload the stage so a fresh grid waits behind the menu.
+  select(max(0, stage))
+  menu('Main')
+}
+function startRound() {
+  const cup = cupOf(save.career.season), round = cup.rounds[save.career.season.round]
+  event = { cup, weather: event?.weather ?? weather, period: event?.period ?? timeOfDay }
+  weather = conditions.find(c => c.name === round.weather)
+  timeOfDay = round.period
+  select(round.stage, true)
+}
+function leaveEvent() {
+  if (!event) return
+  weather = event.weather
+  timeOfDay = event.period
+  event = null
+}
+// Bank the result once, as the player crosses the line.
+function settle() {
+  const time = me.time ?? elapsed, sectors = stats.sectors(time)
+  outcome = recordTime(save.bests, stage, time, sectors)
+  if (outcome.improved) saveGhost(stage, run)
+  if (event && !event.done) {
+    event.done = true
+    const order = [...field].sort(compare).map(p => p.id)
+    outcome.career = finishRound(save.career, order, { airTime: stats.airTime, recoveries })
+  }
+  writeSave(save)
+}
+function closeGarage() {
+  if (!garage.active) return
+  garage.close()
+  const next = tune(setup()), changed = JSON.stringify(next) !== JSON.stringify(spec)
+  spec = next
+  car.equip(setup())
+  me.color = paints[save.garage.paint]
+  document.body.classList.remove('inGarage')
+  writeSave(save)
+  redraw = true
+  // New parts mid-run would make the time meaningless, so begin again.
+  return changed && started && !finished
+}
 const tape = new Replay()
 let stats, classificationTime
 const replay = broadcast(car, cam, tape, clock, () => menu('Stage complete'))
@@ -315,7 +375,13 @@ function showResult() {
   $('menu-title').textContent = !others.length ? 'Time trial' : rank === 1 ? 'Victory' : 'P' + rank + ' Finish'
   $('finishTime').textContent = clock(duration)
   const times = stats.sectors(duration)
-  for (const [i, time] of times.entries()) $('sector' + i).textContent = clock(time)
+  for (const [i, time] of times.entries()) {
+    $('sector' + i).textContent = clock(time)
+    $('sector' + i).classList.toggle('best', !!outcome?.sectors[i])
+  }
+  if (outcome) $('record').textContent = !outcome.previous ? 'First time set'
+    : outcome.improved ? `Personal best by ${(outcome.previous - duration).toFixed(3)} s`
+      : `Personal best ${clock(outcome.previous)}`
 }
 
 function openReplay() {
@@ -336,15 +402,16 @@ function recordFinish(dt) {
   tape.add(elapsed, field, wheels)
 }
 
+const escaped = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 function standings(target, results = false) {
   const sorted = [...field].sort(compare)
   const place = sorted.indexOf(me) + 1
   const rows = sorted.map((p, i) => {
     const gap = Math.round(p.s - me.s)
     const status = p.time ? clock(p.time)
-      : results ? Math.floor(p.s) + ' m' : p === me ? (p.name === 'You' ? '—' : 'YOU') : (gap > 0 ? '+' : '') + gap + ' m'
+      : results ? Math.floor(p.s) + ' m' : p === me ? ('—') : (gap > 0 ? '+' : '') + gap + ' m'
     return `<div class="standing ${p === me ? 'mine' : ''}" style="--car:${p.color}">
-      <b>${i + 1}</b><span>${p.name}${p.cpu ? ' <sub>AI</sub>' : ''}</span><strong>${status}</strong></div>`
+      <b>${i + 1}</b><span>${escaped(p.name)}${p.cpu ? ' <sub>AI</sub>' : ''}</span><strong>${status}</strong></div>`
   }).join('')
   const markup = `<div class="place">P${place} <span>/ ${field.length}</span> <small>RACE</small></div>${rows}`
   if (target.dataset.last !== markup) {
@@ -413,17 +480,24 @@ function reset(showIntro = false) {
   stats = new StageStats()
   tape.clear()
   nextPlan = nextBump = 0
-  field = makeField(world, [{ id: 0, name: 'You' }],
-    world.free || solo ? 1 : colors.length, difficulty)
+  field = makeField(world, [{ id: 0, name: save.name }],
+    world.free || (solo && !event) ? 1 : colors.length, event?.cup.difficulty ?? difficulty)
   for (const p of field) p.sturdy = !damageOn
   me = field[0]
   others = field.filter(p => p !== me)
+  me.color = paints[save.garage.paint]
+  for (const p of others) if (p.color === me.color) p.color = colors[0]
+  spec = tune(setup())
+  car.equip(setup())
+  recoveries = 0
+  outcome = null
+  run = new Recording()
+  ghost = solo && !event && !world.free ? loadGhost(stage) : null
   start.reset(others.length > 0, showIntro === true && !matchMedia('(prefers-reduced-motion: reduce)').matches)
   $('eventName').textContent = stages[stage] ?? ''
   $('eventDetail').textContent = world.free ? '' :
     [(lengths[stage] / 1000).toFixed(2) + ' KM', weather.name, timeOfDay].join('  /  ')
   $('eventNumber').textContent = 'STAGE 0' + (stage + 1) + '   •   ' + field.length + ' DRIVERS'
-  car.paint.color.set(me.color)
   s = me.s
   x = me.x
   heading = yaw = me.heading
@@ -461,6 +535,7 @@ function reset(showIntro = false) {
 // Right the car on the road at its current distance. The race clock keeps
 // running, so being stuck already cost the time it cost.
 function recover() {
+  recoveries++
   x = world.center(s)
   heading = yaw = atan(world.slope(s))
   v = lateral = turnRate = drift = cameraLoad = shake = flash = 0
@@ -473,7 +548,9 @@ function recover() {
   if (sound) audio?.hit(0.35)
   for (let i = 0; i < 10; i++) puff()
 }
-function select(i) {
+function select(i, career = false) {
+  if (!career) leaveEvent()
+  $('weather').disabled = career
   stage = i
   world?.dispose()
   world = landscape(scene, i)
@@ -486,19 +563,29 @@ function select(i) {
   reset(true)
 }
 function resume() {
+  titled = false
+  document.body.classList.remove('titled')
+  if (closeGarage()) return reset()
   dialog.close()
   document.activeElement?.blur()
   clearKeys()
 }
 function menu(type, back = resume, focusIndex = 0) {
+  // A career round has its own weather.
+  if (type === 'Weather' && event) return
+  const showing = type.endsWith('arage')
+  if (!showing && closeGarage()) return reset()
+  if (type === 'Main') titled = true
+  // Screens reached from the main menu keep the live grid behind them.
+  document.body.classList.toggle('titled', titled)
   silence()
   clearKeys()
   const choose = type === 'Stages'
   const forecast = type === 'Weather'
-  dialog.className = choose ? 'tracks' : forecast ? 'forecast' : 'pause'
+  dialog.className = choose ? 'tracks' : forecast ? 'forecast' : showing ? 'garage' : type === 'Main' ? 'pause title' : type === 'Paused' ? 'pause wide' : 'pause'
   const image = (name) => `url("${import.meta.env.BASE_URL}menu/${name}.jpg")`
   article.innerHTML = `<header><small>RIDGELINE &nbsp; // &nbsp; RALLY</small>
-    <h1 id="menu-title">${choose ? 'Select stage' : type}</h1>
+    <h1 id="menu-title">${choose ? 'Select stage' : type === 'Main' ? 'Main menu' : type}</h1>
     <div class="menu-help">Arrows / WASD · Enter to select${type === 'Stage complete' ? '' : ' · Esc to go back'}</div></header>`
   if (!choose && !forecast) {
     article.firstChild.style.setProperty('--scene', image('stage' + stage))
@@ -513,6 +600,31 @@ function menu(type, back = resume, focusIndex = 0) {
     buttons.push(b)
     return b
   }
+  function labelled(label, type) {
+    const row = document.createElement('label'), input = document.createElement('input')
+    row.append(label)
+    input.type = type
+    row.append(input)
+    article.append(row)
+    buttons.push(input)
+    return input
+  }
+  function slider(label, value, low, high, step, fn, show) {
+    const input = labelled(label, 'range'), reading = document.createElement('output')
+    Object.assign(input, { min: low, max: high, step, value })
+    reading.textContent = show(value)
+    input.after(reading)
+    input.oninput = () => {
+      reading.textContent = show(+input.value)
+      fn(+input.value)
+    }
+  }
+  function text(label, value, fn) {
+    const input = labelled(label, 'text')
+    Object.assign(input, { maxLength: 12, value, autocomplete: 'off', spellcheck: false })
+    input.onchange = () => fn(input.value)
+  }
+  const ui = { article, button, slider, text }
   function levelButton() {
     const label = () => 'AI difficulty · ' + difficulty
     const picker = button(label(), () => {
@@ -533,20 +645,69 @@ function menu(type, back = resume, focusIndex = 0) {
     b.innerHTML = `<span>${tag}</span><strong>${name}</strong><em>${details}</em>`
     return b
   }
-  if (type === 'Stage complete') {
+  if (type === 'Main') {
+    const race = alone => () => {
+      solo = alone
+      localStorage.setItem('ridgeline.solo', solo)
+      menu('Stages', () => menu('Main', resume, alone ? 1 : 0))
+    }
+    button('Quick race', race(false))
+    button('Solo time trial', race(true))
+    submenu('Career', 'Career')
+    submenu('Garage', 'Garage')
+    button('Free roam', () => select(-1))
+    submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
+    submenu('Audio', 'Audio')
+  } else if (type === 'Stage complete') {
     dialog.classList.add('finish')
     article.querySelector('small').textContent = others.length ? 'RACE RESULTS   /   ' + me.difficulty.toUpperCase() : 'STAGE COMPLETE'
     article.insertAdjacentHTML('beforeend', `<section class="summaryPanel">
       <small>Stage time</small><strong id="finishTime"></strong>
       <div class="metrics"><span>Top speed<b>${Math.round(stats.topSpeed)} km/h</b></span>
       <span>Air time<b>${stats.airTime.toFixed(1)} s</b></span></div>
+      <div id="record"></div>
       ${[0,1,2].map(i => `<div class="sector">Sector 0${i+1}<b id="sector${i}"></b></div>`).join('')}
       </section>${others.length ? '<div id="results"></div>' : ''}`)
     showResult()
+    const payout = outcome?.career
+    if (payout) {
+      article.insertAdjacentHTML('beforeend', `<section class="payout">
+        <small>${payout.cup} · Round ${payout.round} of ${payout.rounds}</small>
+        ${payout.lines.map(l => `<div>${l.label}<b>+${credits(l.amount)}</b></div>`).join('')}
+        <div class="total">${payout.final ? `Season finish P${payout.final}` : `Rival ${names[payout.rival]} ${payout.beaten ? 'beaten' : 'finished ahead'}`}<b>${credits(save.career.money)}</b></div></section>`)
+    }
     if (tape.count > 1) button('Watch replay', openReplay)
-    button('Next stage', () => select((stage + 1) % stages.length))
-    button('Restart stage', reset)
-    submenu('Select stage', 'Stages')
+    if (event) {
+      submenu(payout?.final ? 'Career' : 'Continue season', 'Career')
+    } else {
+      button('Next stage', () => select((stage + 1) % stages.length))
+      button('Restart stage', reset)
+      submenu('Select stage', 'Stages')
+    }
+    button('Main menu', mainMenu).className = 'back'
+  } else if (showing) {
+    document.body.classList.add('inGarage')
+    garage.open(dialog)
+    garageMenu(ui, save, { paid: type === 'Career garage', preview: setup => car.equip(setup), done: () => back() })
+    button('Back', () => back()).className = 'half'
+  } else if (type === 'Career') {
+    const refresh = () => {
+      writeSave(save)
+      menu('Career', back)
+    }
+    careerMenu(ui, save, { race: startRound, open: next => menu(next, refresh), refresh })
+    button('Back', () => {
+      writeSave(save)
+      back()
+    }).className = 'half'
+  } else if (type === 'Audio') {
+    audioMenu(ui, save, part => {
+      writeSave(save)
+      audio?.setLevels(save.audio)
+      $('call').classList.toggle('silent', !save.audio.captions)
+      if (part === 'voice' && sound) speak('Easy left', save.audio.voice * save.audio.master)
+    })
+    button('Back', back)
   } else if (forecast) {
     let selected = weather, period = timeOfDay
     const times = periods.map((name, i) => {
@@ -581,13 +742,14 @@ function menu(type, back = resume, focusIndex = 0) {
       weather = selected
       timeOfDay = period
       applyWeather()
-      resume()
+      if (titled) back()
+      else resume()
     }).className = 'apply'
     focusIndex = periods.length + conditions.indexOf(weather)
   } else if (choose) {
     const surfaces = ['Gravel', 'Coastal sand', 'Mud', 'Asphalt', 'Rock & gravel', 'Orbital deck', 'Dunes', 'Snow & ice']
     stages.forEach((name, i) => {
-      card(name, `0${i + 1}`, `${surfaces[i]}  ·  ${(lengths[i] / 1000).toFixed(2)} km`,
+      card(name, `0${i + 1}`, `${surfaces[i]}  ·  ${(lengths[i] / 1000).toFixed(2)} km${save.bests[i] ? '  ·  Best ' + clock(save.bests[i].time) : ''}`,
         `stage${i}`, () => select(i))
     })
     card('Open Meadow', 'Free roam', 'Grass  ·  Unlimited', 'stage-1', () => select(-1))
@@ -597,15 +759,18 @@ function menu(type, back = resume, focusIndex = 0) {
   } else {
     button('Resume', resume)
     button(world.free ? 'Reset car' : 'Restart stage', reset)
-    if (!world.free) button(solo ? 'Race with AI' : 'Solo time trial', () => {
+    submenu('Career', 'Career')
+    submenu('Garage', event ? 'Career garage' : 'Garage')
+    if (!world.free && !event) button(solo ? 'Race with AI' : 'Solo time trial', () => {
       solo = !solo
       localStorage.setItem('ridgeline.solo', solo)
       reset()
     })
-    if (others.length) levelButton()
+    if (others.length && !event) levelButton()
     if (!world.free) button('Free Roam', () => select(-1))
     submenu('Select stage', 'Stages')
-    submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
+    if (!event) submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
+    submenu('Audio', 'Audio')
     const damage = button(`Vehicle damage · ${damageOn ? 'On' : 'Off'}`, () => {
       damageOn = !damageOn
       localStorage.setItem('ridgeline.damage', damageOn)
@@ -621,6 +786,7 @@ function menu(type, back = resume, focusIndex = 0) {
       graphics.textContent = `Graphics · ${quality}`
       configureGraphics()
     })
+    button('Main menu', mainMenu)
     article.insertAdjacentHTML(
       'beforeend',
       '<p>WASD / Arrows · Space handbrake · C camera<br>R recover · M sound · T weather · G stages · F free roam<br>H hide/show HUD<br>Pad: triggers + left stick · A handbrake · Y camera<br>View recover · Menu pause</p>',
@@ -628,15 +794,24 @@ function menu(type, back = resume, focusIndex = 0) {
   }
   dialog.oncancel = (e) => {
     e.preventDefault()
-    if (type !== 'Stage complete') back()
+    if (type !== 'Stage complete' && type !== 'Main') back()
   }
   dialog.onkeydown = (e) => {
+    const active = document.activeElement
+    if (active.type === 'text' && !['ArrowUp', 'ArrowDown', 'Escape'].includes(e.code)) {
+      if (e.code === 'Enter') {
+        // Otherwise the same key press clicks the newly focused button.
+        e.preventDefault()
+        buttons[0].focus()
+      }
+      return
+    }
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault()
       if (!e.repeat) document.activeElement.click()
       return
     }
-    if (e.code === 'KeyP' && !finished) {
+    if (e.code === 'KeyP' && !finished && !titled) {
       e.preventDefault()
       if (!e.repeat) resume()
       return
@@ -647,6 +822,12 @@ function menu(type, back = resume, focusIndex = 0) {
     if (!step || !buttons.includes(document.activeElement)) return
     e.preventDefault()
     const current = document.activeElement
+    if (!vertical && current.type === 'range') {
+      if (step > 0) current.stepUp()
+      else current.stepDown()
+      current.dispatchEvent(new Event('input'))
+      return
+    }
     if (!vertical) {
       buttons[(buttons.indexOf(current) + step + buttons.length) % buttons.length].focus()
       return
@@ -743,7 +924,9 @@ document.querySelectorAll('[data-key]').forEach((b) => {
   }
   b.onlostpointercapture = () => (keys[b.dataset.key] = false)
 })
+$('call').classList.toggle('silent', !save.audio.captions)
 select(0)
+menu('Main')
 function scrape(impact, side, dt) {
   // A grazing contact costs little speed. Even sustained wall contact
   // leaves steering available without resetting heading or drift.
@@ -847,8 +1030,8 @@ function suspension(dt, acceleration) {
     pitchRate = rollRate = 0
     // A nose planted far off the landing slope bruises the car, and a
     // very hard hit onto a steep hillside can tip it onto its side.
-    // Long-travel suspension soaks up the first 8 m/s of any landing.
-    wear(me, impact - 8)
+    // The suspension soaks up the first part of any landing.
+    wear(me, impact - spec.landing)
     const mismatch = max(0, abs(pitch - slope) - 0.2)
     if (mismatch > 0) wear(me, mismatch * 12)
     const hillside = atan(fieldGrade(heading + PI / 2, 1.15))
@@ -862,8 +1045,8 @@ function suspension(dt, acceleration) {
   // Soft initial travel and progressive bump stops let the chassis rebound
   // after landing without pushing the wheels through the body.
   const compression = clamp(lift - rideHeight, -0.5, 0.5)
-  const spring = 118 + 1450 * compression ** 2
-  verticalSpeed += (compression * spring - verticalSpeed * 9.5) * dt
+  const spring = (118 + 1450 * compression ** 2) * spec.spring
+  verticalSpeed += (compression * spring - verticalSpeed * 9.5 * Math.sqrt(spec.spring)) * dt
   pitchRate += ((tilt - pitch) * 125 - pitchRate * 10.5) * dt
   rollRate += ((bank - roll) * 132 - rollRate * 11) * dt
   rideHeight = clamp(rideHeight + verticalSpeed * dt, lift - 0.31, lift + 0.39)
@@ -915,7 +1098,7 @@ function physics(dt) {
     if (water > 0.1 && !soaked && sound) audio?.splash(min(1, abs(v) / 25) * min(1, water * 2))
   }
   soaked = water > 0.1
-  const grip = (flight ? 0 : surface.grip * weatherGrip(surface, climate) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1) *
+  const grip = (flight ? 0 : surface.grip * weatherGrip(surface, climate) * spec.grip * tyreGrip(world, s, climate, spec) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1) *
     (1 - 0.35 * water * min(1, abs(v) / 25))
   const target = flip ? 0 : clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
   steer += (target - steer) * min(1, dt * 7)
@@ -924,14 +1107,14 @@ function physics(dt) {
   // Hold at zero after stopping. A fresh brake press engages reverse.
   brakeHold = brake && (brakeHold || v > 0)
   braking = hand || brakeHold
-  const force = (brakeHold ? (world.space ? -48 : -36 * surface.brake) * brake : gas ? (world.space ? 27 : 16) * gas : -6 * brake) * (1 - 0.3 * me.damage)
+  const force = (brakeHold ? (world.space ? -48 : -36 * surface.brake) * brake : gas ? (world.space ? 27 : 16) * gas * spec.power : -6 * brake) * (1 - 0.3 * me.damage)
   const grade = world.free ? fieldGrade(heading, 1)
     : (world.height(s + 1) - world.height(s - 1)) * 0.5 * cos(heading)
   const resistance =
     0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + (flip ? 14 : 0) + waterDrag(water, speed) + 9.81 * grade * dir)
   const oldV = v
   v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10,
-    (world.space ? 94 : 69) * (1 - 0.14 * me.damage) * (punctured ? 0.82 : 1))
+    (world.space ? 94 : 69) * spec.top * (1 - 0.14 * me.damage) * (punctured ? 0.82 : 1))
   if (hand && speed < 0.2) v = 0
   // Break rear traction under power or with a handbrake tap. Rebuild grip
   // progressively so countersteering can catch the slide before it snaps back.
@@ -941,7 +1124,7 @@ function physics(dt) {
   drift += (targetDrift - drift) * (1 - Math.exp(-dt * (targetDrift > drift ? 9 : 2.8)))
   const traction = grip * (1 - 0.25 * min(1, abs(force) / 17))
   const lock = min(world.trial ? 2.2 : 1.6, (world.space ? 58 : world.free ? 47 : 30) / (speed + 2))
-  const turn = steer * clamp(v * 0.15, -1, 1) * lock * traction * (1 + drift * (hand ? 0.72 : 0.32))
+  const turn = steer * clamp(v * 0.15, -1, 1) * lock * spec.turn * traction * (1 + drift * (hand ? 0.72 : 0.32))
   const align = world.free ? 0 : (atan(world.slope(s + v * 0.32)) - heading) * min(1, speed / 10) * (1 - drift * 0.68)
   // Only assist well beyond the shoulder. Ease the nose back toward the
   // road tangent without taking over a deliberate drift near the edge.
@@ -1175,7 +1358,7 @@ function renderCar(dt, slipAngle) {
       h + rideHeight + 1.06 + 1.78 * sin(pitch), -s - 1.78 * cos(heading) + side * 0.69 * sin(heading))
     light.target.position.set(x + 23 * sin(aim), h + rideHeight + 0.28 + 23 * sin(cameraGrade), -s - 23 * cos(aim))
   }
-  const gearRange = world.space ? 16 : 11.5
+  const gearRange = (world.space ? 16 : 11.5) * spec.top
   gear = v < -0.1 ? 'R' : speed < 0.2 ? 'N' : min(6, 1 + Math.floor(speed / gearRange))
   rpm =
     speed < 0.2
@@ -1200,7 +1383,27 @@ function renderCar(dt, slipAngle) {
       travel: verticalSpeed,
       gas: throttle(),
       slip: braking ? Math.sign(lateral || 1) * speed * 0.22 : lateral,
+      pitch: spec.pitch,
+      spool: spec.turbo,
+      rain: world.space ? 0 : rainOf(climate),
+      gust: world.space ? 0 : min(1, climate.wind / 32) * gust,
+      echoes: echoes[stage],
+      energy: 0.2 + 0.5 * min(1, speed / 45) + (opponent ? 0.15 : 0) + (s > lengths[stage] * 0.8 ? 0.2 : 0),
+      ...cheering(),
     })
+}
+// Reflections by stage: canyon walls, trees, towers, open ground and cliffs.
+const echoes = [[0.1, 0.21], [0.03, 0.12], [0.06, 0.06], [0.245, 0.087], [0.12, 0.17], [0.02, 0.05], [0.04, 0.24], [0.1, 0.26]]
+  .map(([level, delay]) => ({ level, delay }))
+function cheering() {
+  let cheer = 0, cheerSide = 0
+  for (const zone of world.fans?.zones ?? []) {
+    const near = 1 - abs(zone.s - s) / 75
+    if (near <= cheer) continue
+    cheer = near
+    cheerSide = zone.side
+  }
+  return { cheer: cheer ** 1.5, cheerSide }
 }
 const ctx = $('map').getContext('2d')
 function hud(slipAngle) {
@@ -1217,6 +1420,13 @@ function hud(slipAngle) {
   if (!world.free) {
     navigatorCalls.update(s, v)
     $('timer').textContent = clock(elapsed)
+    const then = started && ghost ? ghost.timeAt(s) : null
+    $('delta').hidden = then === null
+    if (then !== null) {
+      const gap = elapsed - then
+      $('delta').textContent = `${gap < 0 ? '−' : '+'}${abs(gap).toFixed(2)}`
+      $('delta').classList.toggle('ahead', gap < 0)
+    }
     $('progress').style.width = (s / lengths[stage]) * 100 + '%'
   }
   $('speed').textContent = Math.round(abs(v) * 3.6)
@@ -1305,6 +1515,25 @@ function frame(now) {
     dt = min(0.09, delta)
   last = now
   pollPad()
+  if (garage.active) {
+    garage.draw(dt, room => photograph(room, 0, null, 1, 0, quality))
+    return
+  }
+  if (titled) {
+    // Circle slowly above the waiting grid behind the main menu.
+    start.intro = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.6 : 0.62 + 0.3 * sin(now * 0.00022)
+    world.update(s, x)
+    renderCar(dt, 0)
+    filmCrew(world, s, dt)
+    photograph(scene, 0, null, 1, 0, quality)
+    return
+  }
+  if (dialog.open && redraw) {
+    // The garage used this canvas, so put the stage back behind the menu.
+    renderCar(0, 0)
+    photograph(scene, 0, null, 1, 0, quality)
+  }
+  redraw = false
   if (dialog.open || replay.active) {
     if (finished && others.some(p => !p.time)) {
       // Let the rest of the field cross the line without advancing the
@@ -1320,6 +1549,7 @@ function frame(now) {
     if (replay.active) {
       const focus = replay.draw(min(0.25, delta), world, me.id, drawRivals, quality)
       filmCrew(world, focus.s, delta)
+      drawGhost(world, s, x, null)
       sun.target.position.set(focus.x, focus.y, -focus.s)
       sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
       for (const {side, light} of headlights) {
@@ -1351,9 +1581,14 @@ function frame(now) {
   const slipAngle = atan(lateral / max(1, abs(v)))
   renderCar(dt, slipAngle)
   filmCrew(world, s, dt)
+  if (started && !world.free && elapsed >= run.next) {
+    run.add([s, x, car.root.position.y - 1, heading, pitch, roll])
+  }
+  drawGhost(world, s, x, started && ghost && elapsed < ghost.next ? ghost.sample(elapsed) : null)
   recordFinish(dt)
   if (finished) {
     classificationTime = elapsed
+    settle()
     menu('Stage complete')
   }
   hud(slipAngle)
