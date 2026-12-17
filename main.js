@@ -22,6 +22,7 @@ import { Replay, StageStats } from './replay.js'
 import { broadcast } from './broadcast.js'
 import { RaceStart } from './start.js'
 import { startArch, flyover } from './gantry.js'
+import { helicopter } from './helicopter.js'
 import { contact, wear } from './contact.js'
 import { rivals } from './rivals.js'
 import { joinRoom } from './multiplayer.js'
@@ -146,6 +147,7 @@ const punctureWheel = car.wheels.find(w => w.z < 0 && w.s < 0)
 const roost = createRoost(scene)
 const start = new RaceStart()
 const arch = startArch(scene)
+const filmCrew = helicopter(scene)
 scene.add(car.root)
 const sunDirection = new T.Vector3(),
   sunScreen = new T.Vector3()
@@ -1437,6 +1439,7 @@ function frame(now) {
     }
     if (replay.active) {
       const focus = replay.draw(min(0.25, delta), world, seat, drawRivals, quality)
+      filmCrew(world, focus.s, delta)
       sun.target.position.set(focus.x, focus.y, -focus.s)
       sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
       for (const {side, light} of headlights) {
@@ -1474,6 +1477,7 @@ function frame(now) {
   tracks()
   const slipAngle = atan(lateral / max(1, abs(v)))
   renderCar(dt, slipAngle)
+  filmCrew(world, s, dt)
   recordFinish(dt)
   if (finished) {
     classificationTime = elapsed

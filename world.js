@@ -8,6 +8,7 @@ import { fieldHeight, meadow } from './meadow.js'
 import { firCrown, meadowGrass, palmCrown } from './foliage.js'
 import { relief } from './relief.js'
 import { roadside } from './roadside.js'
+import { crowd } from './crowd.js'
 import boulder from './boulder.json'
 
 export const stages = [
@@ -508,6 +509,7 @@ export function landscape(scene, stage) {
   firDepth.onBeforeCompile = (shader) => wind(shader, time, 'fir', windScale)
   const chunks = new Map()
   const roadsideProps = roadside(chunks, surface)
+  const fans = free ? null : crowd({ stage, length: lengths[stage], jumps, city, desert, beach, center, slope, ground, height, surface })
   const signBox = new T.BoxGeometry()
   const lanes = Array.from({ length: 21 }, (_, i) => i * 0.5 - 5)
   const side = [5, 5.55, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 21, 25, 31, 40, 60, 90]
@@ -586,6 +588,8 @@ export function landscape(scene, stage) {
     const left = stripe(side.map((x) => -x).reverse(), field)
     const dummy = new T.Object3D()
     const props = []
+    // Register now so scenery can be placed on the finished ground mesh.
+    chunks.set(start, { group, objects, roadVertices, left, right, props })
     function prop(s, x, y, height, radius, tree = false) {
       const item = { id: `${start}:${props.length}`, s, x, y, height, radius, tree, parts: [] }
       props.push(item)
@@ -645,6 +649,7 @@ export function landscape(scene, stage) {
           const open = clearing(s, dir)
           const h = (5 + rand() * 12) * (id === 0 && s > 16 && s < 136 ? 0.48 : 1) * (1 - 0.45 * open)
           if (open > 0 && rand() < open * 0.95) continue
+          if (fans.clears(s, dx)) continue
           if (
             id === 0 &&
             s > 15 &&
@@ -692,6 +697,7 @@ export function landscape(scene, stage) {
           const s = start + rand() * 100,
             dx = dir * (11.2 + rand() ** 1.6 * 15.7),
             x = center(s) + dx
+          if (fans.clears(s, dx)) continue
           const r = min(
             (abs(dx) - 10.3) * 0.82,
             (0.18 + rand() ** 3 * min(4, (abs(dx) - 5) * 0.62)) *
@@ -853,6 +859,8 @@ export function landscape(scene, stage) {
             0.12,
           )
     }
+    group.add(fans.section(start, (tape, x, y, z, w, h, d, rx, ry) =>
+      put(signBox, tape ? yellow : black, x, y, z, w, h, d, rx, ry)))
     batch(markers)
     group.add(markers)
     if (!city) {
@@ -877,7 +885,6 @@ export function landscape(scene, stage) {
       group.add(m)
     }
     scene.add(group)
-    chunks.set(start, { group, objects, roadVertices, left, right, props })
   }
   function remove(k) {
     const { group } = chunks.get(k)
@@ -933,8 +940,10 @@ export function landscape(scene, stage) {
     slope,
     ground,
     chunks,
+    fans,
     update(s, x = 0) {
       time.value = performance.now() * 0.001
+      fans?.update(s, x)
       if (hills) {
         backdrop.position.set(x, 0, -s)
         skyline.position.set(x, 0, -s)
@@ -948,6 +957,7 @@ export function landscape(scene, stage) {
     },
     dispose() {
       hills?.dispose()
+      fans?.dispose()
       if (skyline) {
         scene.remove(skyline)
         skyline.geometry.dispose()
