@@ -9,7 +9,9 @@
     "dev": "vite",
     "build": "vite build",
     "predeploy": "npm run build -- --base /ridgeline-rally/",
-    "deploy": "gh-pages -d dist --nojekyll"
+    "deploy": "gh-pages -d dist --nojekyll",
+    "preview": "npm run build && vite preview --host",
+    "test": "node --test"
   },
   "type": "module",
   "devDependencies": {

@@ -23,18 +23,26 @@ const packedSand = { grip: 0.85, bite: 1, drag: 1.8, brake: 1 }
 const powder = { grip: 0.67, bite: 0.76, drag: 2.1, brake: 0.83 }
 const ice = { grip: 0.46, bite: 0.54, drag: 0.36, brake: 0.65 }
 
-export function surfaceAt(world, s, weather) {
+function groundAt(world, s, wet) {
   if (world.winter && Math.sin(s * 0.046 - 2) > 0.82) return ice
   if (world.snowAt(s) > 0.5) return powder
   if (world.theme === 3) return asphalt
-  if (world.theme === 1) return weather.wet ? packedSand : sand
-  if (world.theme === 2 || weather.wet) return mud
+  if (world.theme === 1) return wet ? packedSand : sand
+  if (world.theme === 2 || wet) return mud
   return gravel
+}
+export function surfaceAt(world, s, weather) {
+  const wet = Number(weather.wet || 0)
+  if (wet === 0 || wet === 1) return groundAt(world, s, wet)
+  const dry = groundAt(world, s, 0), soaked = groundAt(world, s, 1)
+  if (dry === soaked) return dry
+  const mix = key => dry[key] + (soaked[key] - dry[key]) * wet
+  return { grip: mix('grip'), bite: mix('bite'), drag: mix('drag'), brake: mix('brake'), sandy: dry === sand }
 }
 
 export function finishAt(world, s, x, weather) {
   if (world.space) return pavement
-  const ground = surfaceAt(world, s, weather)
+  const ground = groundAt(world, s, weather.wet > 0.5)
   if (ground === ice) return frozen
   if (ground === powder) return snow
   if (ground === asphalt) return pavement
@@ -48,7 +56,7 @@ export function finishAt(world, s, x, weather) {
 // Replace residue gradually rather than recoloring old splashes on contact.
 export function coat(layer, finish, distance, dt, raining, tire) {
   const scale = tire ? 6 : 1
-  const wash = (raining ? dt * 0.17 : 0) + distance * (finish.pickup ? 0.00045 : 0.006)
+  const wash = raining * dt * 0.17 + distance * (finish.pickup ? 0.00045 : 0.006)
   const remaining = layer.amount.value * Math.exp(-wash * scale)
   const add = finish.pickup * distance * scale
   const fresh = Math.min(add, finish.limit)
@@ -57,8 +65,20 @@ export function coat(layer, finish, distance, dt, raining, tire) {
   layer.amount.value = Math.min(total, Math.max(remaining, finish.limit))
 }
 
+const kinds = new Map([[asphalt, 'tarmac'], [gravel, 'gravel'], [mud, 'mud'], [sand, 'sand'],
+  [packedSand, 'sand'], [powder, 'snow'], [ice, 'ice']])
+// What the fitted tyre and chassis make of the ground, blended as it soaks.
+export function tyreGrip(world, s, weather, spec) {
+  const on = wet => {
+    const kind = kinds.get(groundAt(world, s, wet))
+    return spec.tyre[kind] * (kind === 'tarmac' || kind === 'ice' ? 1 : spec.loose)
+  }
+  const wet = Number(weather.wet || 0), dry = on(0)
+  return wet ? dry + (on(1) - dry) * wet : dry
+}
+
 export function weatherGrip(surface, weather) {
-  if (weather.wet && surface === packedSand) return 1
-  if (weather.name === 'Snowstorm' && (surface === powder || surface === ice)) return 0.9
+  if (surface.sandy || weather.wet && surface === packedSand) return 1
+  if (weather.name === 'Snowstorm' && (surface === powder || surface === ice)) return Math.max(0.9, weather.grip)
   return weather.grip
 }

@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { bodywork, numberPlate } from './shells.js'
+import { paints, accents, rims, stock } from './garage.js'
 
 export function batch(group) {
   const bins = new Map()
@@ -26,7 +28,7 @@ export function buggy(reflections) {
   const root = new T.Group(),
     body = new T.Group(),
     wheels = [],
-    mud = { ...coating(), rain: { value: 0 } }
+    mud = { ...coating(), rain: { value: 0 }, snow: { value: 0 } }
   root.add(body)
   const material = (color, metalness = 0.15, roughness = 0.55) =>
     new T.MeshStandardMaterial({ color, metalness, roughness })
@@ -37,7 +39,9 @@ export function buggy(reflections) {
     dark = material(0x0c1014),
     steel = material(0xaeb1b5, 0.86, 0.29),
     red = material(0xbc230e, 0.33, 0.31),
-    glass = material(0x131f27, 0.45, 0.095)
+    glass = material(0x131f27, 0.45, 0.095),
+    accent = material(0x181b20, 0.2, 0.42),
+    rim = material(0xaeb1b5, 0.86, 0.29)
   // Packed channels: individual droplets, patchy buildup, and grit.
   const splatter = new T.TextureLoader().load(import.meta.env.BASE_URL + 'splatter.webp')
   splatter.wrapS = splatter.wrapT = T.RepeatWrapping
@@ -47,6 +51,7 @@ export function buggy(reflections) {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.dirt = layer.amount
       shader.uniforms.rain = mud.rain
+      shader.uniforms.settled = mud.snow
       shader.uniforms.rubberSurface = { value: isTire ? 1 : 0 }
       shader.uniforms.soilColor = layer.color
       shader.uniforms.splatter = { value: splatter }
@@ -55,7 +60,7 @@ export function buggy(reflections) {
         value:
           mat === glass
             ? 0.46
-            : mat === steel
+            : mat === steel || mat === rim
               ? 0.3
               : mat === paint
                 ? 0.17
@@ -72,7 +77,7 @@ export function buggy(reflections) {
           '#include <begin_vertex>\nlocal=position; faceDir=normal;',
         )
       shader.fragmentShader =
-        'uniform samplerCube scenery; uniform float gloss, dirt, rubberSurface, rain; uniform vec3 soilColor; uniform sampler2D splatter; varying vec3 local, faceDir;\n' +
+        'uniform samplerCube scenery; uniform float gloss, dirt, rubberSurface, rain, settled; uniform vec3 soilColor; uniform sampler2D splatter; varying vec3 local, faceDir;\n' +
         shader.fragmentShader
           .replace(
             '#include <color_fragment>',
@@ -98,7 +103,11 @@ export function buggy(reflections) {
         diffuseColor.rgb *= 1.-.24*wet;
         vec3 clay = soilColor * (.45 + soil.b*1.4 + soil.g*.32) * (1.-wet*.61);
         diffuseColor.rgb = mix(diffuseColor.rgb, soilColor*1.55,clamp(load*.32*soil.g,0.,.3));
-        diffuseColor.rgb = mix(diffuseColor.rgb,clay,cover*.96);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb,clay,cover*.96);
+        float powder = (1.-rubberSurface)*smoothstep(.45,.9,faceDir.y)*
+          smoothstep(.62,.95,settled*1.25+.35*soil.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.85,.93),powder);
+        cover = max(cover,powder);`,
           )
           .replace(
             '#include <roughnessmap_fragment>',
@@ -125,8 +134,13 @@ export function buggy(reflections) {
           )
     }
   }
-  for (const mat of [paint, frame, steel, dark, red, glass]) finishMaterial(mat)
-  let parent = body
+  for (const mat of [paint, frame, steel, dark, red, glass, accent, rim]) finishMaterial(mat)
+  const numbers = numberPlate(stock.number)
+  const numberMat = new T.MeshStandardMaterial({ map: numbers.map, roughness: 0.5 })
+  let shell = new T.Group()
+  shell.name = 'shell:buggy'
+  body.add(shell)
+  let parent = shell
   function part(g, m, x, y, z) {
     const obj = new T.Mesh(g, m)
     obj.position.set(x, y, z)
@@ -196,7 +210,17 @@ export function buggy(reflections) {
     }
   }
   box(dark, 0, 0.62, 0, 1.43, 0.36, 3.35)
-  box(paint, 0, 0.98, -1.24, 1.58, 0.28, 1.26).rotation.x = -0.14
+  const panel = (name, x, y, z) => {
+    parent = new T.Group()
+    parent.name = name
+    parent.position.set(x, y, z)
+    shell.add(parent)
+    return parent
+  }
+  const bonnet = panel('bonnet', 0, 1.1, -0.62)
+  box(paint, 0, -0.12, -0.62, 1.58, 0.28, 1.26).rotation.x = -0.14
+  batch(bonnet)
+  parent = shell
   box(dark, 0, 1, 0, 1.45, 0.6, 1.46)
   box(glass, 0, 1.43, -0.64, 1.31, 0.67, 0.04).rotation.x = 0.48
   box(glass, 0, 1.49, 0.48, 1.34, 0.49, 0.035).rotation.x = -0.31
@@ -206,8 +230,8 @@ export function buggy(reflections) {
   for (let i = 0; i < 5; i++)
     box(dark, 0, 1.912 - i * 0.004, -0.22 + i * 0.078, 0.43, 0.026, 0.043).rotation.x = -0.26
   for (const d of [-1, 1]) {
-    box(frame, 0.18 * d, 1.835, 0.02, 0.25, 0.009, 1.42)
-    box(frame, 0.38 * d, 1.835, 0.02, 0.045, 0.009, 1.42)
+    box(accent, 0.18 * d, 1.835, 0.02, 0.25, 0.009, 1.42)
+    box(accent, 0.38 * d, 1.835, 0.02, 0.045, 0.009, 1.42)
     box(frame, d * 0.66, 1.835, 0.6, 0.066, 0.018, 0.077)
     for (let j = 0; j < 5; j++) cyl(steel, d * 0.69, 1.836, -0.52 + j * 0.275, 0.015, 0.013)
   }
@@ -247,14 +271,19 @@ export function buggy(reflections) {
     const glow = new T.Sprite(lit)
     glow.position.set(d * 0.36, 1.77, 0.85)
     glow.scale.set(1.26, 0.32, 1)
-    body.add(glow)
+    shell.add(glow)
   }
   box(frame, 0, 1.04, 1.16, 1.5, 0.23, 0.87)
   box(dark, 0, 0.86, 1.57, 0.97, 0.54, 0.27)
   for (let i = 0; i < 9; i++) box(frame, 0, 0.7 + i * 0.048, 1.72, 0.91, 0.027, 0.045)
   for (let s of [-1, 1]) {
     const x = s * 0.72
-    box(paint, x, 0.95, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
+    if (s < 0) {
+      const side = panel('left', x, 1.14, 0)
+      box(paint, 0, -0.19, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
+      batch(side)
+      parent = shell
+    } else box(paint, x, 0.95, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
     box(paint, s * 0.48, 1.23, 1.2, 0.68, 0.16, 1.04).rotation.x = 0.12
     box(frame, s * 0.57, 1.09, 1.72, 0.55, 0.25, 0.12)
     box(dark, s * 0.57, 1.09, 1.781, 0.48, 0.173, 0.023)
@@ -270,7 +299,7 @@ export function buggy(reflections) {
     const sprite = new T.Sprite(halo)
     sprite.position.set(s * 0.57, 1.095, 1.83)
     sprite.scale.set(0.98, 0.44, 1)
-    body.add(sprite)
+    shell.add(sprite)
     rod(frame, [x, 0.93, -1.01], [x, 1.76, -0.43], 0.052)
     rod(frame, [x, 1.75, 0.53], [x, 1.14, 1.55], 0.055)
     rod(frame, [x, 1.74, 0.52], [x, 0.77, 0.56], 0.047)
@@ -305,14 +334,14 @@ export function buggy(reflections) {
       for (let d of [-1, 1]) {
         for (const [r, t, m] of [
           [0.388, 0.094, rubber],
-          [0.285, 0.032, steel],
+          [0.285, 0.032, rim],
           [0.244, 0.029, frame],
         ]) {
           part(new T.TorusGeometry(r, t, 10, 40), m, d * 0.191, 0, 0).rotation.y = Math.PI / 2
         }
         cyl(dark, d * 0.225, 0, 0, 0.254, 0.06).rotation.z = Math.PI / 2
         cyl(steel, d * 0.26, 0, 0, 0.087, 0.05).rotation.z = Math.PI / 2
-        for (let j = 0; j < 6; j++) box(frame, d * 0.26, 0, 0, 0.04, 0.48, 0.034).rotation.x = j * 0.524
+        for (let j = 0; j < 6; j++) box(rim, d * 0.26, 0, 0, 0.04, 0.48, 0.034).rotation.x = j * 0.524
         for (let j = 0; j < 12; j++) {
           const a = j * Math.PI / 6
           cyl(steel, d * 0.288, 0.218 * Math.cos(a), 0.218 * Math.sin(a), 0.014, 0.015).rotation.z = Math.PI / 2
@@ -320,7 +349,7 @@ export function buggy(reflections) {
       }
       batch(tire)
       wheels.push({ hub, tire, s, z, layer, articulate: suspension(s, z, hub) })
-      parent = body
+      parent = shell
     }
     rod(frame, [s * 0.68, 0.56, 1.84], [s * 0.79, 0.85, 1.57], 0.055)
     rod(frame, [s * 0.66, 0.55, 1.89], [s * 0.31, 0.83, 1.87], 0.031)
@@ -348,10 +377,11 @@ export function buggy(reflections) {
   box(paint, 0, 1.075, 1.79, 0.51, 0.096, 0.042)
   for (let i = -3; i <= 3; i++)
     box(dark, i * 0.062, 1.077, 1.813, 0.033, 0.055, 0.015).rotation.z = -0.28
-  const wing = new T.Group()
-  body.add(wing)
-  parent = wing
-  wing.position.set(0, 1.51, 1.6)
+  const plate = (x, y, z, w, h, turn) => {
+    part(new T.PlaneGeometry(w, h), numberMat, x, y, z).rotation.y = turn
+  }
+  for (const s of [-1, 1]) plate(s * 0.85, 1, 0.1, 0.4, 0.28, s * Math.PI / 2)
+  const wing = panel('wing', 0, 1.51, 1.6)
   box(frame, 0, 0, 0, 1.96, 0.087, 0.4).rotation.x = -0.16
   box(paint, 0, 0.024, 0.2, 1.96, 0.061, 0.036)
   const canvas = document.createElement('canvas')
@@ -373,6 +403,62 @@ export function buggy(reflections) {
   for (const x of [-0.92, -0.49, 0.49, 0.92]) bolt(x, 0.021, 0.235, 0.012)
   for (const s of [-1, 1]) box(paint, s * 0.98, 0, 0, 0.04, 0.2, 0.46).rotation.x = -0.12
   batch(wing)
-  batch(body)
-  return { root, body, wheels, mud, halo, lamp }
+  batch(shell)
+  const bodies = bodywork({
+    box, cyl, rod, panel, batch, plate,
+    resume() { parent = shell },
+    glowAt(x, y, z) {
+      const sprite = new T.Sprite(halo)
+      sprite.position.set(x, y, z)
+      sprite.scale.set(0.98, 0.44, 1)
+      shell.add(sprite)
+    },
+    mats: { paint, accent, dark, frame, steel, glass, white, lamp },
+  })
+  for (const id in bodies) {
+    shell = parent = new T.Group()
+    shell.name = 'shell:' + id
+    shell.visible = false
+    body.add(shell)
+    bodies[id]()
+    batch(shell)
+  }
+  return { root, body, wheels, mud, halo, lamp, paint, accent, rim, numberMat, panels: panelsOf(body),
+    equip(setup) {
+      paint.color.set(paints[setup.paint])
+      accent.color.set(accents[setup.accent])
+      rim.color.set(rims[setup.rims][1])
+      numbers.draw(setup.number)
+      dress(body, setup.car)
+    } }
+}
+
+// Show one of the interchangeable bodies on a car or a clone of it.
+export function dress(root, id) {
+  root.traverse(node => {
+    if (node.name.startsWith('shell:')) node.visible = node.name === 'shell:' + id
+  })
+}
+
+// Each panel works loose past the first damage level and tears off at the second.
+const fixings = [
+  ['left', 'z', 0.25, 0.5, -1.6],
+  ['bonnet', 'x', 0.4, 0.75, 0.6],
+  ['wing', 'x', 0.55, 1, 1.5],
+]
+export function panelsOf(root) {
+  const panels = []
+  root.traverse(node => {
+    const fixing = fixings.find(f => f[0] === node.name)
+    if (!fixing) return
+    const [, axis, loose, off, swing] = fixing
+    panels.push({ node, axis, loose, off, swing })
+  })
+  return panels
+}
+export function loosen(panels, damage) {
+  for (const { node, axis, loose, off, swing } of panels) {
+    node.rotation[axis] = Math.max(0, damage - loose) * swing
+    node.visible = damage < off
+  }
 }

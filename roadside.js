@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { tumble, settleTime } from './clutter.js'
 
 // Keep each prop's original instance matrices. Impacts move only those
 // instances, so whole groves and rows of signs still share draw calls.
@@ -11,7 +12,22 @@ export function roadside(chunks, surface) {
 
   function pose(prop, hit, elapsed) {
     const { x, y, s, tree, parts } = prop
-    const { dx, ds, speed } = hit
+    const { dx, ds, speed, side } = hit
+    if (prop.loose) {
+      const move = tumble(prop, speed, elapsed, side)
+      const X = x + move.ahead * dx + move.aside * ds, S = s + move.ahead * ds - move.aside * dx
+      const u = Math.min(1, elapsed / 0.3), { half, rest } = prop.loose
+      for (const { bin, index } of parts) {
+        axis.set(-ds, 0, -dx)
+        transform.copy(bin.arr[index]).setPosition(0, 0, 0)
+        transform.premultiply(rotation.makeRotationY(move.yaw)).premultiply(rotation.makeRotationAxis(axis, move.roll))
+        transform.setPosition(X, surface(S, X) + half + (rest - half) * u + move.height, -S)
+        bin.mesh.setMatrixAt(index, transform)
+        bin.mesh.instanceMatrix.needsUpdate = true
+      }
+      prop.settled = elapsed >= settleTime
+      return
+    }
     const t = Math.min(1, elapsed / (tree ? 0.72 : 0.32))
     const reach = tree ? prop.height * 0.72 : 0.9
     const rise = surface(s + ds * reach, x + dx * reach) - y
@@ -65,17 +81,17 @@ export function roadside(chunks, surface) {
           if (bottom > prop.y + prop.height || bottom + 1.9 < prop.y) continue
           if (Math.abs(a * c - b * f) > 1.34 + prop.radius ||
               Math.abs(a * f + b * c) > 1.8 + prop.radius) continue
-          impacts.set(prop.id, { time, speed, dx: dx / length, ds: ds / length })
-          impact = Math.max(impact, prop.tree ? 0.095 : 0.018)
+          impacts.set(prop.id, { time, speed, dx: dx / length, ds: ds / length, side: a * c - b * f < 0 ? -1 : 1 })
+          impact = Math.max(impact, prop.drag ?? (prop.tree ? 0.095 : 0.018))
         }
       }
       return impact
     },
-    update(time) {
+    update(time, replay = false) {
       if (!impacts.size) return
       for (const chunk of chunks.values()) for (const prop of chunk.props) {
         const hit = impacts.get(prop.id)
-        if (hit && !prop.settled) pose(prop, hit, time - hit.time)
+        if (hit && (replay || !prop.settled)) pose(prop, hit, Math.max(0, time - hit.time))
       }
     },
     reset() {

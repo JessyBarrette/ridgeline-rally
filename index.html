@@ -14,14 +14,26 @@
           ><strong id="name">Alpine Pass</strong><i data-icon="down"></i><small id="info"></small
         ></span>
       </button>
+      <section id="race">
+        <div id="order"></div>
+      </section>
+      <section id="intro" hidden>
+        <small id="eventNumber"></small><strong id="eventName"></strong><span id="eventDetail"></span>
+      </section>
+      <button id="skip" hidden>Skip intro</button>
+      <div id="lights" hidden><div class="lamps"><span></span><span></span><span></span></div>
+        <strong id="countdown"></strong></div>
       <section id="timing">
         <div><i data-icon="timer"></i><b id="timer">00:00.000</b></div>
         <div class="progress">
           <span><em id="progress"></em></span><i data-icon="flag"></i>
         </div>
+        <span id="delta" hidden></span>
         <span id="call" hidden>
           <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path /></svg>
+          <b></b>
         </span>
+
       </section>
       <nav>
         <button id="weather" title="Weather (T)" aria-label="Weather">
@@ -45,7 +57,7 @@
       <footer>
         <span><kbd>W</kbd> Accelerate</span><span><kbd>A</kbd><kbd>D</kbd> Steer</span
         ><span><kbd>S</kbd> Brake</span><span><kbd>Space</kbd> Handbrake</span
-        ><span><kbd>R</kbd> Reset</span>
+        ><span><kbd>R</kbd> Recover</span>
       </footer>
       <aside>
         <div><button data-key="KeyA">◀</button><button data-key="KeyD">▶</button></div>
@@ -56,6 +68,20 @@
       </aside>
       <div id="notice"></div>
     </main>
+    <section id="replay" hidden aria-label="Finish replay">
+      <div class="onAir">REPLAY <span id="elapsed"></span></div>
+      <div id="transport">
+        <div id="tips" hidden><small>Drag to orbit · Scroll to zoom · H hides controls</small>
+          <button id="capture">Save PNG</button></div>
+        <input id="seek" type="range" step="0.001" aria-label="Replay position">
+        <div>
+          <button id="play">Pause</button>
+          <button id="angle" title="Change camera (C)">Director</button>
+          <button id="rate" title="Playback speed (S)">1×</button>
+          <button id="resultsButton">Results</button>
+        </div>
+      </div>
+    </section>
     <dialog aria-labelledby="menu-title"><article></article></dialog>
     <script type="module" src="/main.js"></script>
   </body>

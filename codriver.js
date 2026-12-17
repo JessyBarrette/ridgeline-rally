@@ -31,19 +31,43 @@ const colors = {
   chicane: '#ff9137', hairpin: '#ff5252', jump: '#69dcff',
 }
 
-export function coDriver(display) {
-  let notes = []
+const side = note => note.side < 0 ? 'left' : 'right'
+export const wording = note => ({
+  jump: 'Jump', bend: `Easy ${side(note)}`, sweep: `Medium ${side(note)}`, tight: `Tight ${side(note)}`,
+  hairpin: `Hairpin ${side(note)}`, chicane: `Chicane ${side(note)}`,
+})[note.type]
+
+// The browser's own speech engine reads the notes, so there are no samples
+// to download and it works offline wherever a voice is installed.
+export function speak(text, volume) {
+  if (!volume || !window.speechSynthesis) return
+  speechSynthesis.cancel()
+  const line = new SpeechSynthesisUtterance(text)
+  line.lang = 'en-GB'
+  line.rate = 1.35
+  line.volume = volume
+  speechSynthesis.speak(line)
+}
+
+export function coDriver(display, say = () => {}) {
+  let notes = [], called
+  const caption = display.querySelector('b')
   const path = display.querySelector('path')
   return {
     start(world, length) {
       notes = paceNotes(world, length)
       display.hidden = true
+      called = undefined
     },
     update(s, speed) {
       const note = notes.find((n) => n.at >= s)
       const distance = note ? Math.ceil(note.at - s) : Infinity
       display.hidden = speed < 0 || distance > Math.max(65, speed * 3.4)
       if (display.hidden) return
+      if (note === called) return
+      called = note
+      caption.textContent = wording(note)
+      say(wording(note))
       display.style.color = colors[note.type]
       path.setAttribute('d', arrows[note.type])
       path.setAttribute('transform', note.side < 0 ? 'translate(48 0) scale(-1 1)' : '')

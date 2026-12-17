@@ -1,7 +1,7 @@
 import * as T from 'three'
 import boulder from './boulder.json'
 
-export const orbitLength = 5700
+import { orbitLength } from './grid.js'
 const { sin, cos, PI, floor } = Math
 
 export function orbit(scene, texture) {

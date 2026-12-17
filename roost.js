@@ -22,6 +22,7 @@ export function createRoost(scene) {
   let next = 0,
     budget = 0
 
+  const water = new T.Color(0xc3d0d4), tinted = new T.Color()
   function spray(x, y, z, heading, speed, side, color, burst) {
     const bit = bits[next++ % capacity]
     const outward = side * (0.47 + Math.random() * (burst ? 5 : 3.3))
@@ -57,6 +58,16 @@ export function createRoost(scene) {
         const ground = finishAt(world, S, X, weather)
         if (Math.random() < ground.fragments)
           spray(X, world.surface(S, X), -S, heading, v, side, ground.color, burst)
+      }
+    },
+    // Sheets of water thrown out to the side of one wheel.
+    splash(world, x, s, heading, v, side, depth, color, pieces) {
+      tinted.copy(water).lerp(color, 0.15)
+      for (let i = 0; i < pieces * depth; i++) {
+        spray(x, world.surface(s, x), -s, heading, v * 0.8, side, tinted, true)
+        const drop = bits[(next - 1) % capacity]
+        drop.velocity.y = 2 + Math.random() * 4.5 * depth
+        drop.size = 0.015 + Math.random() ** 2 * 0.05
       }
     },
     update(dt, world) {
