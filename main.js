@@ -269,7 +269,7 @@ let stage = 0,
   braking
 let rideHeight, verticalSpeed, pitch, roll, turnRate, pitchRate, rollRate
 let flight
-let cameraLoad, brakeHold, drift
+let cameraLoad, brakeHold, drift, stall
 let audio,
   sound = true
 function initAudio() {
@@ -536,6 +536,7 @@ function reset(showIntro = false) {
   verticalSpeed = pitch = roll = turnRate = pitchRate = rollRate = rideHeight = 0
   flight = null
   cameraLoad = drift = 0
+  stall = 0
   brakeHold = false
   roost.reset()
   world.roadside?.reset()
@@ -550,6 +551,22 @@ function reset(showIntro = false) {
   dust.forEach((p) => (p.visible = false))
   $('notice').textContent = ''
   resume()
+}
+// Right the car on the road at its current distance. The race clock keeps
+// running, so being stuck already cost the time it cost.
+function recover() {
+  x = world.center(s)
+  heading = yaw = atan(world.slope(s))
+  v = lateral = turnRate = drift = cameraLoad = shake = flash = 0
+  me.shove = 0
+  flight = null
+  verticalSpeed = pitchRate = rollRate = 0
+  stall = 0
+  brakeHold = false
+  suspension(0, 0)
+  sent = -1
+  if (sound) audio?.hit(0.35)
+  for (let i = 0; i < 10; i++) puff()
 }
 function select(i) {
   stage = i
@@ -737,7 +754,7 @@ function menu(type, back = resume, focusIndex = 0) {
     })
     article.insertAdjacentHTML(
       'beforeend',
-      '<p>WASD / Arrows · Space handbrake · C camera<br>R restart · M sound · T weather · G stages · F free roam<br>H hide/show HUD<br>Pad: triggers + left stick · A handbrake · Y camera<br>View restart · Menu pause</p>',
+      '<p>WASD / Arrows · Space handbrake · C camera<br>R recover · M sound · T weather · G stages · F free roam<br>H hide/show HUD<br>Pad: triggers + left stick · A handbrake · Y camera<br>View recover · Menu pause</p>',
     )
   }
   dialog.oncancel = (e) => {
@@ -815,9 +832,14 @@ window.onkeydown = (e) => {
     start.skip(live())
     return
   }
-  if (live() && ['KeyR', 'KeyG', 'KeyT', 'KeyF'].includes(e.code)) return
+  if (live() && ['KeyG', 'KeyT', 'KeyF'].includes(e.code)) return
   if (e.code === 'KeyL') return menu('Multiplayer')
-  if (e.code === 'KeyR') return reset()
+  if (e.code === 'KeyR') {
+    // Mid-run the key recovers in place; a deliberate restart lives in
+    // the pause menu. Live rooms never reset locally.
+    if (started && !finished && !world.free) return recover()
+    return live() ? undefined : reset()
+  }
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault()
     return menu('Paused')
@@ -1089,6 +1111,7 @@ function physics(dt) {
     }
   }
   if (!world.free) roadEdge(previous, previousX, dt, margin)
+  stall = started && !finished && !flight && abs(v) < 1.2 ? stall + dt : 0
   if (!world.free && s >= lengths[stage]) {
     s = lengths[stage]
     finished = true
@@ -1298,7 +1321,9 @@ function hud(slipAngle) {
           ? `DRIFT  ${Math.round(abs(slipAngle) * 180 / PI)}°`
           : me.damage > 0.7
             ? 'PUNCTURED TYRE'
-            : ''
+            : stall > 2.5
+              ? 'STALLED · R RECOVERS'
+              : ''
   ticks.forEach((line, j) =>
     line.setAttribute('stroke', j >= 47 ? '#ff492c' : j < rpm * 54 ? '#ffda1a' : '#ffffffbc'),
   )
