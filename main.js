@@ -3,7 +3,7 @@ import '@fontsource/barlow/latin-700.css'
 import '@fontsource/barlow-condensed/latin-800-italic.css'
 import './style.css'
 import * as T from 'three'
-import { buggy } from './buggy.js'
+import { buggy, loosen } from './buggy.js'
 import { createRoost } from './roost.js'
 import { createSound } from './sound.js'
 import { readPad, supported } from './gamepad.js'
@@ -269,7 +269,7 @@ let stage = 0,
   braking
 let rideHeight, verticalSpeed, pitch, roll, turnRate, pitchRate, rollRate
 let flight
-let cameraLoad, brakeHold, drift, stall
+let cameraLoad, brakeHold, drift, stall, flip
 let audio,
   sound = true
 function initAudio() {
@@ -379,7 +379,7 @@ function recordFinish(dt) {
   if (!started || world.free) return
   for (const p of others) p.spin = (p.spin ?? 0) - p.speed * dt * 1.92
   if (!finished && !tape.due(elapsed)) return
-  Object.assign(me, { y: car.root.position.y - 1, heading, pitch, roll, speed: v, brake: braking })
+  Object.assign(me, { y: car.root.position.y - 1, heading, pitch, roll, tip: car.root.rotation.z, speed: v, brake: braking })
   const wheels = car.wheels.flatMap(({hub, tire}) =>
     [hub.position.y, hub.rotation.y, hub.rotation.z, tire.rotation.x])
   tape.add(elapsed, field, wheels)
@@ -491,8 +491,11 @@ function advanceField() {
   }
   if (live() && seconds > 0 && !me.time && (finished || seconds - sent >= 0.05)) {
     sent = seconds
-    link.send({ type: 'drive', revision: me.revision, pose: [s, x, chassisBase() + rideHeight,
-      heading, pitch, roll, dialog.open ? 0 : v, Number(braking), me.shove, -lateral] })
+    // Guests pivot at ground level, so lift a tipped car clear of the road.
+    const tip = car.root.rotation.z
+    link.send({ type: 'drive', revision: me.revision, pose: [s, x,
+      flip ? car.root.position.y - cos(tip) : chassisBase() + rideHeight,
+      heading, pitch, roll + tip, dialog.open ? 0 : v, Number(braking), me.shove, -lateral] })
   }
   if (finished && !live()) me.time = elapsed
   if (dialog.open && $('results')) {
@@ -536,7 +539,7 @@ function reset(showIntro = false) {
   verticalSpeed = pitch = roll = turnRate = pitchRate = rollRate = rideHeight = 0
   flight = null
   cameraLoad = drift = 0
-  stall = 0
+  stall = flip = 0
   brakeHold = false
   roost.reset()
   world.roadside?.reset()
@@ -548,6 +551,7 @@ function reset(showIntro = false) {
   born.needsUpdate = true
   finished = started = braking = false
   car.body.rotation.set(0, 0, 0)
+  car.root.rotation.z = 0
   dust.forEach((p) => (p.visible = false))
   $('notice').textContent = ''
   resume()
@@ -561,7 +565,7 @@ function recover() {
   me.shove = 0
   flight = null
   verticalSpeed = pitchRate = rollRate = 0
-  stall = 0
+  stall = flip = 0
   brakeHold = false
   suspension(0, 0)
   sent = -1
@@ -972,7 +976,10 @@ function suspension(dt, acceleration) {
     flight.y += (flight.vy - jumpGravity * dt / 2) * dt
     flight.vy -= jumpGravity * dt
     rideHeight = flight.y - h
-    pitch += (clamp(atan(flight.vy / max(v, 1)), -0.22, 0.24) - pitch) * dt * 5
+    // Throttle lifts the nose and brake drops it, so a jump can be
+    // steered onto the landing slope.
+    const bias = (throttle() ? 0.15 : 0) - (keys.KeyS || keys.ArrowDown || pad.brake ? 0.15 : 0)
+    pitch += (clamp(atan(flight.vy / max(v, 1)) + bias, -0.27, 0.33) - pitch) * dt * 5
     roll *= Math.exp(-dt * 2)
     const closingSpeed = fieldGrade(Math.atan2(flight.dx, flight.ds), 1.25) * abs(v) - flight.vy
     if (rideHeight > lift || (rideHeight > lift - 0.15 && flight.time < flight.duration * 0.5)) return
@@ -983,6 +990,18 @@ function suspension(dt, acceleration) {
     rideHeight = lift
     verticalSpeed = -min(7, impact * 0.82)
     pitchRate = rollRate = 0
+    // A nose planted far off the landing slope bruises the car, and a
+    // very hard hit onto a steep hillside can tip it onto its side.
+    // Long-travel suspension soaks up the first 8 m/s of any landing.
+    wear(me, impact - 8)
+    const mismatch = max(0, abs(pitch - slope) - 0.2)
+    if (mismatch > 0) wear(me, mismatch * 12)
+    // Wheel contacts are capped, so read the true slope from the terrain.
+    const hillside = atan(fieldGrade(heading + PI / 2, 1.15))
+    if (impact > 8 && abs(hillside) > 0.38) {
+      flip = Math.sign(hillside)
+      shake = max(shake, 0.5)
+    }
     roost.emit(0, world, weather, x, s, heading, v, 0, true)
     for (let i = 0; i < 18; i++) puff()
   }
@@ -1003,9 +1022,9 @@ function suspension(dt, acceleration) {
   }
 }
 function physics(dt) {
-  const gas = throttle(),
-    brake = keys.KeyS || keys.ArrowDown ? 1 : pad.brake,
-    hand = handbrake()
+  const gas = flip ? 0 : throttle(),
+    brake = flip ? 0 : keys.KeyS || keys.ArrowDown ? 1 : pad.brake,
+    hand = flip ? false : handbrake()
   if (gas || brake || live() || start.enabled && start.ready) started = true
   if (!started || finished) return
   elapsed += dt
@@ -1025,7 +1044,7 @@ function physics(dt) {
   const surface = surfaceAt(world, s, weather)
   const punctured = me.damage > 0.7
   const grip = (flight ? 0 : surface.grip * weatherGrip(surface, weather) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1)
-  const target = clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
+  const target = flip ? 0 : clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
   steer += (target - steer) * min(1, dt * 7)
   const dir = Math.sign(v),
     speed = abs(v)
@@ -1036,7 +1055,7 @@ function physics(dt) {
   const grade = world.free ? fieldGrade(heading, 1)
     : (world.height(s + 1) - world.height(s - 1)) * 0.5 * cos(heading)
   const resistance =
-    0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + 9.81 * grade * dir)
+    0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + (flip ? 14 : 0) + 9.81 * grade * dir)
   const oldV = v
   v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10,
     (world.space ? 94 : 69) * (1 - 0.14 * me.damage) * (punctured ? 0.82 : 1))
@@ -1092,7 +1111,7 @@ function physics(dt) {
     yaw -= change
   }
   if (!world.free && s === 0 && v < 0) v = 0
-  if (!flight && v > 9 && !off) {
+  if (!flight && !flip && v > 9 && !off) {
     const ramp = world.jumps.some((lip) => previous < lip && s >= lip)
     // Use the sharp lip's incoming grade rather than averaging across it.
     if (ramp || !world.jumps.some((lip) => s < lip && s > lip - 3)) {
@@ -1112,6 +1131,11 @@ function physics(dt) {
   }
   if (!world.free) roadEdge(previous, previousX, dt, margin)
   stall = started && !finished && !flight && abs(v) < 1.2 ? stall + dt : 0
+  // Touch players have no recover key, so a flipped car rights itself.
+  if (flip && stall > 4) {
+    if (world.free) flip = 0
+    else recover()
+  }
   if (!world.free && s >= lengths[stage]) {
     s = lengths[stage]
     finished = true
@@ -1177,13 +1201,13 @@ function renderCar(dt, slipAngle) {
   const cameraGrade = world.free ? atan(fieldGrade(yaw, 8)) :
     atan((world.elevation(s + 9) - world.elevation(s - 9)) / 18 * cos(yaw))
   const pivot = rideHeight + 1
-  car.root.position.set(x, h + pivot, -s)
+  car.root.rotation.z += (flip * 1.47 - car.root.rotation.z) * min(1, dt * 6)
+  car.root.position.set(x, h + pivot + abs(car.root.rotation.z) * 0.34, -s)
   car.root.rotation.y = -heading
   car.body.position.y = rideHeight - pivot - 0.08 * me.damage
   car.body.rotation.set(pitch, 0, roll + 0.05 * me.damage * (me.id % 2 || -1))
   car.body.updateMatrix()
-  car.wing.rotation.x = max(0, me.damage - 0.55) * 1.5
-  car.wing.visible = me.damage < 1
+  loosen(car.panels, me.damage)
   world.contactShadow.set(x, -s, cos(heading), sin(heading))
   world.shadowStrength.value = flight ? 1 / (1 + 2.5 * max(0, rideHeight)) : 1
   world.brakeGlow.value = world.shadowStrength.value * (braking ? 1 : 0.15)
@@ -1197,7 +1221,7 @@ function renderCar(dt, slipAngle) {
     hub.rotation.z = side * (0.033 + clamp(travel, -0.46, 0.43) * 0.22)
     hub.position.y = 0.54 + neutral + travel - pivot
     const correction = tireCorrection(hub)
-    if (flight) car.root.position.y += correction
+    if (flight || flip) car.root.position.y += correction
     else hub.position.y += correction
     articulate()
     if (!handbrake() || z < 0) tire.rotation.x -= v * dt * 1.92
@@ -1244,7 +1268,8 @@ function renderCar(dt, slipAngle) {
     cam.position.y += follow * max(0, floor + (view === 2 ? 1.1 : 1.55) - cam.position.y)
   }
   const normalPitch = cameraGrade - [0.115 - rush * 0.045, 0.042, 0.055][view]
-  const aimHeight = h + (airborne ? rideHeight : terrainFollow * rideHeight) + 1.65
+  const aimHeight = T.MathUtils.lerp(h + (airborne ? rideHeight : terrainFollow * rideHeight) + 1.65,
+    car.root.position.y, min(1, abs(car.root.rotation.z) / 1.47))
   const cameraPitch = view === 2 ? normalPitch :
     T.MathUtils.lerp(normalPitch, atan((aimHeight - cam.position.y) / dist), follow)
   cam.rotation.order = 'YXZ'
@@ -1313,7 +1338,9 @@ function hud(slipAngle) {
   $('speed').style.color = me.damage > 0.7 ? '#ff6a52' : ''
   $('gear').textContent = gear
   $('notice').textContent =
-    flight
+    flip
+      ? 'FLIPPED · R RECOVERS'
+      : flight
       ? ''
       : !world.free && !world.space && abs(x - world.center(s)) > 8
         ? (x > world.center(s) ? '‹  ROAD LEFT' : 'ROAD RIGHT  ›')

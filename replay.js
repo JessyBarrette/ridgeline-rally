@@ -1,5 +1,5 @@
 const mix = (a, b, t) => a + (b - a) * t
-const poseKeys = ['s', 'x', 'y', 'heading', 'pitch', 'roll', 'speed', 'spin']
+const poseKeys = ['s', 'x', 'y', 'heading', 'pitch', 'roll', 'tip', 'speed', 'spin']
 
 // Time, not render frames, determines replay speed. Keep the last twelve
 // seconds, with room for a final sample between regular recording ticks.
@@ -27,8 +27,8 @@ export class Replay {
     }
     const snapshot = cars.map(p => ({
       id: p.id, name: p.name, color: p.color, brake: p.brake, out: p.out, time: p.time,
-      s: p.s, x: p.x, y: p.y, heading: p.heading, pitch: p.pitch, roll: p.roll,
-      speed: p.speed, spin: p.spin || 0,
+      s: p.s, x: p.x, y: p.y, heading: p.heading, pitch: p.pitch, roll: p.roll, tip: p.tip || 0,
+      damage: p.damage || 0, speed: p.speed, spin: p.spin || 0,
     }))
     this.frames[(this.head + this.count++) % this.frames.length] = { time, cars: snapshot, wheels }
   }

@@ -2,7 +2,7 @@ import * as T from 'three'
 import { relative } from './field.js'
 
 import { colors } from './grid.js'
-import { batch } from './buggy.js'
+import { batch, panelsOf, loosen } from './buggy.js'
 
 // Four batches replace the suspension, tread and cockpit detail at a distance.
 function distantBuggy() {
@@ -54,7 +54,7 @@ export function rivals(scene, car, hud) {
     far.visible = false
     scene.add(far)
     const root = car.root.clone()
-    const wing = root.getObjectByName('wing')
+    const panels = panelsOf(root)
     const materials = new Map()
     root.traverse(node => {
       if (!node.material) return
@@ -68,13 +68,13 @@ export function rivals(scene, car, hud) {
     const tag = document.createElement('span')
     tag.className = 'driver'
     hud.append(tag)
-    return { root, tires, materials, tag, far, paint, lamp, wing }
+    return { root, tires, materials, tag, far, paint, lamp, panels }
   })
   const projected = new T.Vector3()
   return function draw(others, world, cam, s, x, dt, puff, quality, replay = false) {
     let closest = 42, engine
     const tags = []
-    models.forEach(({ root, tires, materials, tag, far, paint, lamp, wing }, index) => {
+    models.forEach(({ root, tires, materials, tag, far, paint, lamp, panels }, index) => {
       far.visible = false
       const p = others[index]
       root.visible = false
@@ -111,8 +111,7 @@ export function rivals(scene, car, hud) {
         materials.get(car.paint).color.set(p.color)
         materials.get(car.lamp).color.setRGB(p.brake ? 6 : 1.3, 0.04, 0.006)
         materials.get(car.halo).opacity = p.brake ? 1.4 : 0.36
-        wing.rotation.x = Math.max(0, p.damage - 0.55) * 1.5
-        wing.visible = p.damage < 1
+        loosen(panels, p.damage)
         for (const tire of tires) tire.rotation.x = replay ? p.spin : tire.rotation.x - p.speed * dt * 1.92
       }
       if (replay) return

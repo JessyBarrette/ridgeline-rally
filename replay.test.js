@@ -32,3 +32,14 @@ test('sector times interpolate and never recross after reversing', () => {
   assert.equal(stats.airTime, 0.1)
   assert.equal(stats.topSpeed, 108)
 })
+
+test('rollovers and body damage survive the replay buffer', () => {
+  const tape = new Replay()
+  const car = { s: 0, x: 0, y: 0, heading: 0, speed: 0, pitch: 0, roll: 0, damage: 0.2 }
+  tape.add(0, [car], [])
+  tape.add(1, [{ ...car, tip: 1.4, damage: 0.8 }], [])
+  const [middle] = tape.sample(0.5).cars
+  assert.ok(Math.abs(middle.tip - 0.7) < 1e-9)
+  assert.equal(middle.damage, 0.2)
+  assert.equal(tape.sample(1).cars[0].damage, 0.8)
+})

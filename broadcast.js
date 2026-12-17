@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { relative } from './field.js'
+import { loosen } from './buggy.js'
 
 const clamp = T.MathUtils.clamp
 const cameras = ['Director', 'Chase', 'Aerial', 'Trackside', 'Photo']
@@ -116,9 +117,11 @@ export function broadcast(car, cam, tape, clock, results) {
     const cs = Math.cos(p.heading), sn = Math.sin(p.heading)
     car.root.position.set(p.x, p.y + 1, -p.s)
     car.root.rotation.y = -p.heading
+    car.root.rotation.z = p.tip
     car.body.position.y = -1
     car.body.rotation.set(p.pitch, 0, p.roll)
     car.body.updateMatrix()
+    loosen(car.panels, p.damage)
     car.halo.opacity = p.brake ? 1.4 : 0.36
     car.lamp.color.setRGB(p.brake ? 6 : 1.3, 0.04, 0.006)
     car.wheels.forEach(({hub, tire, articulate}, i) => {

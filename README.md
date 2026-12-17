@@ -30,4 +30,4 @@ Run `npm test` for controller, AI and WebSocket tests. With Chrome installed and
 
 Open stages have loose shoulders. Keep steering to return to the road. Countersteering with the handbrake released helps the rear tyres regain grip. Farther out, the car slows and gets a gentle steering assist. The beach has less room on the water side, and the dunes allow wider slides. Metro Sprint and Orbital Rush retain solid barriers that allow glancing contact.
 
-With the development server running, `node runoff-smoke.mjs` checks full grids and both edges of all eight stages in Chrome. Set `RACE_URL` to the development server address if it differs from the default.
+With the development server running, `node runoff-smoke.mjs` checks full grids and both edges of all eight stages in Chrome, and `node landing-check.mjs` checks jumps, landing damage and rollovers. Set `RACE_URL` to the development server address if it differs from the default.

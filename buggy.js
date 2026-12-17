@@ -196,7 +196,17 @@ export function buggy(reflections) {
     }
   }
   box(dark, 0, 0.62, 0, 1.43, 0.36, 3.35)
-  box(paint, 0, 0.98, -1.24, 1.58, 0.28, 1.26).rotation.x = -0.14
+  const panel = (name, x, y, z) => {
+    parent = new T.Group()
+    parent.name = name
+    parent.position.set(x, y, z)
+    body.add(parent)
+    return parent
+  }
+  const bonnet = panel('bonnet', 0, 1.1, -0.62)
+  box(paint, 0, -0.12, -0.62, 1.58, 0.28, 1.26).rotation.x = -0.14
+  batch(bonnet)
+  parent = body
   box(dark, 0, 1, 0, 1.45, 0.6, 1.46)
   box(glass, 0, 1.43, -0.64, 1.31, 0.67, 0.04).rotation.x = 0.48
   box(glass, 0, 1.49, 0.48, 1.34, 0.49, 0.035).rotation.x = -0.31
@@ -254,7 +264,12 @@ export function buggy(reflections) {
   for (let i = 0; i < 9; i++) box(frame, 0, 0.7 + i * 0.048, 1.72, 0.91, 0.027, 0.045)
   for (let s of [-1, 1]) {
     const x = s * 0.72
-    box(paint, x, 0.95, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
+    if (s < 0) {
+      const side = panel('left', x, 1.14, 0)
+      box(paint, 0, -0.19, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
+      batch(side)
+      parent = body
+    } else box(paint, x, 0.95, 0, 0.17, 0.43, 1.97).rotation.z = s * 0.15
     box(paint, s * 0.48, 1.23, 1.2, 0.68, 0.16, 1.04).rotation.x = 0.12
     box(frame, s * 0.57, 1.09, 1.72, 0.55, 0.25, 0.12)
     box(dark, s * 0.57, 1.09, 1.781, 0.48, 0.173, 0.023)
@@ -348,11 +363,7 @@ export function buggy(reflections) {
   box(paint, 0, 1.075, 1.79, 0.51, 0.096, 0.042)
   for (let i = -3; i <= 3; i++)
     box(dark, i * 0.062, 1.077, 1.813, 0.033, 0.055, 0.015).rotation.z = -0.28
-  const wing = new T.Group()
-  wing.name = 'wing'
-  body.add(wing)
-  parent = wing
-  wing.position.set(0, 1.51, 1.6)
+  const wing = panel('wing', 0, 1.51, 1.6)
   box(frame, 0, 0, 0, 1.96, 0.087, 0.4).rotation.x = -0.16
   box(paint, 0, 0.024, 0.2, 1.96, 0.061, 0.036)
   const canvas = document.createElement('canvas')
@@ -375,5 +386,22 @@ export function buggy(reflections) {
   for (const s of [-1, 1]) box(paint, s * 0.98, 0, 0, 0.04, 0.2, 0.46).rotation.x = -0.12
   batch(wing)
   batch(body)
-  return { root, body, wheels, mud, halo, lamp, paint, wing }
+  return { root, body, wheels, mud, halo, lamp, paint, panels: panelsOf(body) }
+}
+
+// Each panel works loose past the first damage level and tears off at the second.
+const fixings = [
+  ['left', 'z', 0.25, 0.5, -1.6],
+  ['bonnet', 'x', 0.4, 0.75, 0.6],
+  ['wing', 'x', 0.55, 1, 1.5],
+]
+export function panelsOf(root) {
+  return fixings.map(([name, axis, loose, off, swing]) =>
+    ({ node: root.getObjectByName(name), axis, loose, off, swing }))
+}
+export function loosen(panels, damage) {
+  for (const { node, axis, loose, off, swing } of panels) {
+    node.rotation[axis] = Math.max(0, damage - loose) * swing
+    node.visible = damage < off
+  }
 }
