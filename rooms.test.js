@@ -64,7 +64,7 @@ test('room membership, host control, shared start, relay, finish and disconnect'
   b.send('drive', { pose })
   b.send('drive', { pose: [8, ...pose.slice(1)] })
   assert.equal((await a.next('drive')).pose[0], 8)
-  const rows = [[7, -2.1, 45000, 3200, 60, 30000, -2300, 13000, 0, 0, -1, -200, 0, 0]]
+  const rows = [[7, -2.1, 45000, 3200, 60, 30000, -2300, 13000, 0, 0, -1, -200, 0, 0, 500]]
   b.send('strategy', { rows })
   a.send('strategy', { rows })
   assert.deepEqual((await b.next('strategy')).rows, rows)

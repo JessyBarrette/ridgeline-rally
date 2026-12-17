@@ -22,7 +22,7 @@ import { Replay, StageStats } from './replay.js'
 import { broadcast } from './broadcast.js'
 import { RaceStart } from './start.js'
 import { startArch, flyover } from './gantry.js'
-import { contact } from './contact.js'
+import { contact, wear } from './contact.js'
 import { rivals } from './rivals.js'
 import { joinRoom } from './multiplayer.js'
 
@@ -97,6 +97,12 @@ const headlights = [-1, 1].map(side => {
   scene.add(light, light.target)
   return { side, light }
 })
+// A battered car loses first the left, then both headlights.
+function headlampIntensity(side) {
+  const night = timeOfDay === 'Night'
+  const base = night ? 630 : timeOfDay === 'Sunset' ? 90 : weather.fog ? 48 : 0
+  return base * (me.damage > 0.8 || me.damage > 0.45 && side < 0 ? 0 : 1)
+}
 const particles = precipitation(scene)
 let weather = conditions[0], timeOfDay = 'Day', gust = 1
 function applyWeather() {
@@ -236,7 +242,7 @@ function puff(X0 = x, S0 = s, angle = heading, brake = braking, slide = lateral)
   p.material.color.copy(ground.color).lerp(snowColor, weather.wet ? 0.83 : 0.24)
   if (timeOfDay === 'Night') p.material.color.multiplyScalar(0.055)
 }
-let pad = readPad()
+let pad = readPad(), padDevice
 const keys = {},
   throttle = () => (keys.KeyW || keys.ArrowUp ? 1 : pad.gas),
   handbrake = () => keys.Space || pad.hand,
@@ -400,6 +406,11 @@ function impactFeedback(strength) {
   shake = max(shake, min(0.72, strength / 26))
   if (elapsed < nextBump) return
   nextBump = elapsed + 0.16
+  padDevice?.vibrationActuator?.playEffect('dual-rumble', {
+    duration: 150,
+    strongMagnitude: min(1, strength / 22),
+    weakMagnitude: min(0.6, strength / 30),
+  })
   if (sound && !dialog.open) audio?.hit(strength / 15, strength > 8)
 }
 
@@ -416,10 +427,12 @@ function applyContact([id, distance, across, speed, shove, impact, tick, revisio
     x = across + speed * sin(heading) * lag
     v = speed
     me.shove = shove
+    wear(me, impact)
     impactFeedback(impact)
     sent = -1
   } else {
     Object.assign(p, { s: distance, x: across, speed, shove, tick, goal: null })
+    wear(p, impact)
     if (p.cpu) p.y = world.surface(distance, across)
   }
 }
@@ -828,7 +841,8 @@ window.addEventListener('gamepaddisconnected', window.onblur)
 function pollPad() {
   const before = pad.pressed
   const pads = document.hasFocus() ? [...(navigator.getGamepads?.() ?? [])] : []
-  pad = readPad(pads.find(supported))
+  padDevice = pads.find(supported)
+  pad = readPad(padDevice)
   for (const code in pad.pressed) {
     if (!pad.pressed[code] || before[code]) continue
     initAudio()
@@ -856,6 +870,7 @@ function scrape(impact, side, dt) {
   turnRate -= side * dir * min(1, impact / 4) * dt * 14
   if (flash > 0 || impact < 1.5) return
   flash = 0.26
+  wear(me, impact)
   v -= dir * min(abs(v) * 0.68, impact * 0.68)
   me.shove -= side * min(5, impact * 0.3)
   impactFeedback(impact)
@@ -910,7 +925,10 @@ function suspension(dt, acceleration) {
     const dx = wheel.s * 1.15
     const X = x + dx * cos(heading) - wheel.z * sin(heading)
     const S = s - wheel.z * cos(heading) - dx * sin(heading)
-    wheel.contact = tireFloor(X, S, heading + (wheel.z < 0 ? steer * 0.43 : 0)) - h
+    // A tire more than a metre above the road datum means the car is
+    // inside a near-vertical face: terrain colliding with the chassis,
+    // not suspension travel. Cap it so the pose cannot explode.
+    wheel.contact = min(tireFloor(X, S, heading + (wheel.z < 0 ? steer * 0.43 : 0)) - h, 1)
     wheel.ground = finishAt(world, S, X, weather)
     lift += wheel.contact / 4
     tilt += (Math.sign(-wheel.z) * wheel.contact) / 4.94
@@ -990,13 +1008,13 @@ function physics(dt) {
   // Hold at zero after stopping. A fresh brake press engages reverse.
   brakeHold = brake && (brakeHold || v > 0)
   braking = hand || brakeHold
-  const force = brakeHold ? (world.space ? -48 : -36 * surface.brake) * brake : gas ? (world.space ? 27 : 16) * gas : -6 * brake
+  const force = (brakeHold ? (world.space ? -48 : -36 * surface.brake) * brake : gas ? (world.space ? 27 : 16) * gas : -6 * brake) * (1 - 0.3 * me.damage)
   const grade = world.free ? fieldGrade(heading, 1)
     : (world.height(s + 1) - world.height(s - 1)) * 0.5 * cos(heading)
   const resistance =
     0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + 9.81 * grade * dir)
   const oldV = v
-  v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10, world.space ? 94 : 69)
+  v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10, (world.space ? 94 : 69) * (1 - 0.14 * me.damage))
   if (hand && speed < 0.2) v = 0
   // Break rear traction under power or with a handbrake tap. Rebuild grip
   // progressively so countersteering can catch the slide before it snaps back.
@@ -1132,8 +1150,8 @@ function renderCar(dt, slipAngle) {
   const pivot = rideHeight + 1
   car.root.position.set(x, h + pivot, -s)
   car.root.rotation.y = -heading
-  car.body.position.y = rideHeight - pivot
-  car.body.rotation.set(pitch, 0, roll)
+  car.body.position.y = rideHeight - pivot - 0.08 * me.damage
+  car.body.rotation.set(pitch, 0, roll + 0.05 * me.damage * (me.id % 2 || -1))
   car.body.updateMatrix()
   world.contactShadow.set(x, -s, cos(heading), sin(heading))
   world.shadowStrength.value = flight ? 1 / (1 + 2.5 * max(0, rideHeight)) : 1
@@ -1210,6 +1228,7 @@ function renderCar(dt, slipAngle) {
   sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
   for (const { side, light } of headlights) {
     const aim = heading + side * 0.065
+    light.intensity = headlampIntensity(side)
     light.position.set(x + 1.78 * sin(heading) + side * 0.69 * cos(heading),
       h + rideHeight + 1.06 + 1.78 * sin(pitch), -s - 1.78 * cos(heading) + side * 0.69 * sin(heading))
     light.target.position.set(x + 23 * sin(aim), h + rideHeight + 0.28 + 23 * sin(cameraGrade), -s - 23 * cos(aim))
@@ -1358,6 +1377,7 @@ function frame(now) {
       sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
       for (const {side, light} of headlights) {
         const aim = focus.heading + side * 0.065
+        light.intensity = headlampIntensity(side)
         light.position.set(focus.x + 1.78 * sin(aim) + side * 0.69 * cos(aim),
           focus.y + 1.06, -focus.s - 1.78 * cos(aim) + side * 0.69 * sin(aim))
         light.target.position.set(focus.x + 23 * sin(aim), focus.y + 0.28 + 23 * sin(focus.pitch), -focus.s - 23 * cos(aim))

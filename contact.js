@@ -13,6 +13,12 @@ function extent(basis, x, s) {
     halfLength * abs(x * basis[1][0] + s * basis[1][1])
 }
 
+// Body damage accumulates from hard hits only; light taps and paint trades
+// leave the car intact. Impacts below 4 m/s closing wear nothing.
+export function wear(p, impact) {
+  if (impact > 4) p.damage = min(1, p.damage + (impact - 4) / 60)
+}
+
 // Test both oriented footprints. Use the shallowest penetration as the
 // contact normal, so a door rub doesn't act like a rear-end collision.
 export function contact(world, a, b) {
@@ -50,6 +56,7 @@ export function contact(world, a, b) {
     p.speed = max(-10, min(world.space ? 94 : 69, p.speed + sign * impulse * forward))
     p.shove = max(-18, min(18, p.shove + sign * impulse * right))
     p.impact = max(p.impact, closing)
+    wear(p, closing)
     p.touched = true
   }
   push(a, -1, rightA, forwardA, 0)

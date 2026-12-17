@@ -89,7 +89,7 @@ export function rivals(scene, car, hud) {
       const model = detail ? root : far
       model.visible = true
       model.position.set(x + dx, p.y, dz - s)
-      model.rotation.set(p.pitch, -p.heading - angle, p.roll, 'YXZ')
+      model.rotation.set(p.pitch, -p.heading - angle, p.roll + 0.05 * p.damage * (p.id % 2 || -1), 'YXZ')
       if (!detail) {
         paint.color.set(p.color)
         lamp.color.setRGB(p.brake ? 6 : 1.3, 0.04, 0.006)

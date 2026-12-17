@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { contact } from './contact.js'
-import { makeField, driveCPU } from './field.js'
+import { contact, wear } from './contact.js'
+import { makeField, driveCPU, strategyRow, syncDriver } from './field.js'
 
 const world = { center: () => 0, slope: () => 0, surface: () => 0, jumps: [], snowAt: () => 0 }
 function pair() {
@@ -65,4 +65,46 @@ test('clear passes, jumps, retired and finished cars do not collide', () => {
   b.out = false
   b.time = 10
   assert.equal(contact(world, a, b), undefined)
+})
+
+test('body damage accumulates from hard hits only and caps out', () => {
+  const [a] = pair()
+  wear(a, 4)
+  assert.equal(a.damage, 0)
+  wear(a, 3)
+  assert.equal(a.damage, 0)
+  wear(a, 20)
+  assert.ok(a.damage > 0.25 && a.damage < 0.3)
+  a.damage = 0.99
+  wear(a, 40)
+  assert.equal(a.damage, 1)
+})
+
+test('a hard collision damages both cars, a light rub does not', () => {
+  const [a,b] = pair()
+  b.x = a.x
+  b.s += 3.8
+  contact(world, a, b)
+  assert.ok(a.damage > 0.2 && b.damage > 0.2)
+  const [c,d] = pair()
+  d.x = c.x
+  d.s += 3.8
+  c.speed = d.speed = 14
+  contact(world, c, d)
+  assert.equal(c.damage + d.damage, 0)
+})
+
+test('a damaged AI loses pace and damage travels in strategy rows', () => {
+  const clean = makeField(world, [], 1)
+  const hurt = makeField(world, [], 1)
+  hurt[0].damage = 0.5
+  for (let tick = 1; tick <= 600; tick++)
+    for (const p of [clean[0], hurt[0]]) driveCPU(p, world, { grip: 1 }, 2000, tick / 60)
+  assert.ok(hurt[0].s < clean[0].s - 15)
+  const row = strategyRow(hurt[0])
+  assert.equal(row.length, 15)
+  assert.equal(row[14], 500)
+  hurt[0].damage = 0
+  syncDriver(hurt[0], row, world)
+  assert.equal(hurt[0].damage, 0.5)
 })

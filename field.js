@@ -84,6 +84,7 @@ export function makeField(world, players, count, difficulty = defaultDifficulty)
     const x = world.center(s) + (count === 1 ? 0 : lane)
     return { id, color, name: human?.name.replace(/[^a-z0-9 _-]/gi, '').slice(0, 12) ?? names[id], cpu: !human, s, x,
       difficulty, checked: -1, missed: -200, wide: 0, lane, cap: world.space ? 94 : 69, nextPass: 1.2,
+      damage: 0,
       y: world.surface(s, x), heading: atan(world.slope(s)), pitch: 0, roll: 0,
       speed: 0, brake: false, tick: 0, shove: 0, slide: 0, impact: 0, revision: 0 }
   })
@@ -104,7 +105,7 @@ export function driveCPU(p, world, weather, end, seconds) {
     const error = cornerError(p, bend, grip)
     deviation = p.wide * error * (p.wide * p.lane > 0 ? 1.35 : 0.48)
     const push = profile.speed * (pace[p.id] + 0.06 * sin(t * 0.63 + p.id * 2))
-    const limit = (world.space ? 91 : world.trial ? 31 : 62) * push * Math.sqrt(grip)
+    const limit = (world.space ? 91 : world.trial ? 31 : 62) * push * Math.sqrt(grip) * (1 - 0.16 * p.damage)
     const target = min(p.cap, limit * (1 - error * 0.38) / (1 + abs(bend) * profile.braking))
     p.brake = p.speed > target + 1
     p.speed += max(-24 * grip * step, min(target - p.speed,
@@ -171,12 +172,12 @@ export function relative(world, s, x, p) {
 export function strategyRow(p) {
   const mm = n => Math.round(n * 1000)
   return [p.id, p.lane, mm(p.cap), mm(p.nextPass), p.tick, mm(p.s), mm(p.x),
-    mm(p.speed), mm(p.heading), mm(p.shove), p.checked, p.missed, p.wide, mm(p.time || 0)]
+    mm(p.speed), mm(p.heading), mm(p.shove), p.checked, p.missed, p.wide, mm(p.time || 0), mm(p.damage)]
 }
 
 export function syncDriver(p, row, world) {
-  const [, lane, cap, next, tick, distance, across, speed, angle, shove, checked, missed, wide, time] = row
-  Object.assign(p, { lane, cap: cap / 1000, nextPass: next / 1000, checked, missed, wide })
+  const [, lane, cap, next, tick, distance, across, speed, angle, shove, checked, missed, wide, time, damage] = row
+  Object.assign(p, { lane, cap: cap / 1000, nextPass: next / 1000, checked, missed, wide, damage: damage / 1000 })
   if (p.air && !time) return
   Object.assign(p, { tick, s: distance / 1000, x: across / 1000, speed: speed / 1000,
     heading: angle / 1000, shove: shove / 1000, time: time ? time / 1000 : undefined })

@@ -90,11 +90,12 @@ export function attachRaces(server, countdown = 6500, now = () => performance.no
       } else if (msg.type === 'strategy' && room.start && now() >= room.start && room.players[0] === ws) {
         const rows = msg.rows
         if (!Array.isArray(rows) || rows.length > colors.length ||
-            !rows.every(row => Array.isArray(row) && row.length === 14 && row.every(Number.isFinite) &&
+            !rows.every(row => Array.isArray(row) && row.length === 15 && row.every(Number.isFinite) &&
               Number.isInteger(row[0]) && colors[row[0]] && Math.abs(row[1]) === 2.1 &&
               row.slice(2).every(n => Number.isInteger(n) && Math.abs(n) < 10000000) &&
               row[2] >= 0 && row[2] <= 94000 && row[4] >= 0 && row[4] <= (now() - room.start) * 0.06 + 60 &&
-              row[5] >= 0 && row[5] <= 1000 * lengths[room.settings.stage] && Math.abs(row[12]) <= 1)) return
+              row[5] >= 0 && row[5] <= 1000 * lengths[room.settings.stage] && Math.abs(row[12]) <= 1 &&
+              row[14] >= 0 && row[14] <= 1000)) return
         broadcast({ type: 'strategy', rows }, ws)
       } else if (msg.type === 'contact' && room.start && now() >= room.start && room.players[0] === ws) {
         // Only one simulation resolves a pair. Each participant acknowledges
