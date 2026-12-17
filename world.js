@@ -9,6 +9,7 @@ import { firCrown, meadowGrass, palmCrown } from './foliage.js'
 import { relief } from './relief.js'
 import { roadside } from './roadside.js'
 import { crowd } from './crowd.js'
+import { clutter } from './clutter.js'
 import { puddles, visible } from './puddles.js'
 import { cloudOf } from './weather.js'
 import boulder from './boulder.json'
@@ -527,6 +528,7 @@ export function landscape(scene, stage) {
   firDepth.onBeforeCompile = (shader) => wind(shader, time, 'fir', windScale)
   const chunks = new Map()
   const roadsideProps = roadside(chunks, surface)
+  const litter = free ? null : clutter({ stage, length: lengths[stage], jumps, city, trial, center, slope })
   const fans = free ? null : crowd({ stage, length: lengths[stage], jumps, city, desert, beach, center, slope, ground, height, surface })
   const signBox = new T.BoxGeometry()
   const lanes = Array.from({ length: 21 }, (_, i) => i * 0.5 - 5)
@@ -877,6 +879,7 @@ export function landscape(scene, stage) {
             0.12,
           )
     }
+    litter.section(start, surface, prop, put)
     group.add(fans.section(start, (tape, x, y, z, w, h, d, rx, ry) =>
       put(signBox, tape ? yellow : black, x, y, z, w, h, d, rx, ry)))
     batch(markers)
@@ -915,7 +918,7 @@ export function landscape(scene, stage) {
   }
   return {
     theme: id,
-    roadside: city || free ? null : roadsideProps,
+    roadside: free ? null : roadsideProps,
     free,
     trial,
     desert,
@@ -982,6 +985,7 @@ export function landscape(scene, stage) {
     dispose() {
       hills?.dispose()
       fans?.dispose()
+      litter?.dispose()
       if (skyline) {
         scene.remove(skyline)
         skyline.geometry.dispose()

@@ -63,6 +63,33 @@ try {
         reset()
         return result
       }
+      // Clip the first loose object on the stage, then look at it and reset.
+      window.clip = i => {
+        begin(i)
+        let item
+        for (let at = 100; !item; at += 100) {
+          world.update(at, 0)
+          item = [...world.chunks.values()].flatMap(c => c.props).find(p => p.loose && p.s > at)
+        }
+        const { bin, index } = item.parts[0], place = () => {
+          const m = new T.Matrix4()
+          bin.mesh.getMatrixAt(index, m)
+          return new T.Vector3().setFromMatrixPosition(m)
+        }
+        const from = place()
+        clearKeys()
+        s = item.s - 3
+        x = item.x + (item.x > world.center(item.s) ? -0.8 : 0.8) - 3 * world.slope(item.s)
+        heading = yaw = atan(world.slope(item.s))
+        v = 20
+        suspension(0, 0)
+        step(60)
+        const slowed = 20 - v
+        world.roadside.update(elapsed + 5)
+        const to = place(), gap = to.y - world.surface(-to.z, to.x)
+        world.roadside.reset()
+        return { stage: i, moved: +from.distanceTo(to).toFixed(2), gap: +gap.toFixed(2), slowed: +slowed.toFixed(1), back: from.distanceTo(place()) }
+      }
       // Aim straight at every crowd, flat out and from several distances.
       window.chargeCrowds = i => {
         begin(i)
@@ -160,6 +187,13 @@ try {
   for (const r of banks) {
     assert.ok(r.stretch < 0.75, 'wheels must stay on their suspension on stage ' + r.stage)
     assert.ok(r.buried < 0.4, 'the body must not sink into the bank on stage ' + r.stage)
+  }
+
+  const clips = await page.evaluate(() => [0, 1, 2, 3, 4, 6, 7].map(window.clip))
+  console.table(clips)
+  for (const r of clips) {
+    assert.ok(r.moved > 2 && r.gap > 0.1 && r.gap < 0.5, 'struck objects scatter and rest on the ground on stage ' + r.stage)
+    assert.ok(r.slowed < 8 && r.back < 1e-6, 'a light hit, undone by a restart, on stage ' + r.stage)
   }
 
   const crowds = await page.evaluate(() => [0, 1, 2, 3, 4, 6, 7].map(window.chargeCrowds))
