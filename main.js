@@ -6,6 +6,7 @@ import * as T from 'three'
 import { buggy } from './buggy.js'
 import { createRoost } from './roost.js'
 import { createSound } from './sound.js'
+import { readPad, supported } from './gamepad.js'
 import { landscape, stages, lengths } from './world.js'
 import { conditions, precipitation } from './weather.js'
 import { coDriver } from './codriver.js'
@@ -14,9 +15,21 @@ import { cinema, lightProbe } from './cinema.js'
 import { dustTexture } from './atmosphere.js'
 import { jumpGravity, launch } from './meadow.js'
 
+import { colors, compare, periods, difficulties, defaultDifficulty } from './grid.js'
+import { syncDriver, strategyRow, planPasses, makeField, driveCPU, receivePose, follow, relative } from './field.js'
+import { shoulder, deflect, runoffOffset } from './runoff.js'
+import { Replay, StageStats } from './replay.js'
+import { broadcast } from './broadcast.js'
+import { RaceStart } from './start.js'
+import { startArch, flyover } from './gantry.js'
+import { contact } from './contact.js'
+import { rivals } from './rivals.js'
+import { joinRoom } from './multiplayer.js'
+
 const $ = (id) => document.getElementById(id)
 const navigatorCalls = coDriver($('call'))
 const icons = {
+  players: 'M10 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM1 20v-2a6 5 0 0 1 12 0v2M16 5a3 3 0 1 1 0 6m0 3q6 0 6 6',
   orbit: 'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM5 12C-9 25 32 6 19 9',
   weather: 'M7 17a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4 4 0 0 1 0 8H7Zm1 3-1 2m6-2-1 2m6-2-1 2',
   city: 'M2 21h20M4 21V9h6v12m0-15V3h8v18m0-11h3v11M7 12v1m0 3v1m7-10v1m0 3v1m0 3v1',
@@ -124,6 +137,8 @@ probe.updateCoordinateSystem()
 let reflectionFace = 0
 const car = buggy(reflectionMap.texture)
 const roost = createRoost(scene)
+const start = new RaceStart()
+const arch = startArch(scene)
 scene.add(car.root)
 const sunDirection = new T.Vector3(),
   sunScreen = new T.Vector3()
@@ -202,13 +217,13 @@ const dust = Array.from({ length: 80 }, () => {
 })
 const snowColor = new T.Color(0xdfe9f2)
 let next = 0
-function puff() {
-  if (world.space || flight) return
+function puff(X0 = x, S0 = s, angle = heading, brake = braking, slide = lateral) {
+  if (world.space || (flight && X0 === x)) return
   const side = (Math.random() < 0.5 ? -1 : 1) * (1 + Math.random() * 0.35)
-  const X = x + side * cos(heading) - 1.5 * sin(heading)
-  const S = s - 1.5 * cos(heading) - side * sin(heading)
+  const X = X0 + side * cos(angle) - 1.5 * sin(angle)
+  const S = S0 - 1.5 * cos(angle) - side * sin(angle)
   const ground = finishAt(world, S, X, weather)
-  const smoke = !ground.fragments && (braking || abs(lateral) > 3)
+  const smoke = !ground.fragments && (brake || abs(slide) > 3)
   const strength = weather.wet ? 0.42 : smoke ? 0.35 : ground.plume
   if (!strength) return
   const p = dust[next++ % dust.length]
@@ -221,7 +236,10 @@ function puff() {
   p.material.color.copy(ground.color).lerp(snowColor, weather.wet ? 0.83 : 0.24)
   if (timeOfDay === 'Night') p.material.color.multiplyScalar(0.055)
 }
+let pad = readPad()
 const keys = {},
+  throttle = () => (keys.KeyW || keys.ArrowUp ? 1 : pad.gas),
+  handbrake = () => keys.Space || pad.hand,
   dialog = document.querySelector('dialog'),
   article = dialog.firstChild
 let stage = 0,
@@ -255,11 +273,245 @@ function initAudio() {
 function silence() {
   audio?.mute()
 }
-function reset() {
+let nextPlan = 0, nextBump = 0
+let difficulty = localStorage.getItem('ridgeline.difficulty')
+if (!difficulties.includes(difficulty)) difficulty = defaultDifficulty
+let solo = localStorage.getItem('ridgeline.solo') === 'true'
+let field = [], others = [], me, link, room, seat = 0, green, sent
+const drawRivals = rivals(scene, car, $('hud'))
+const live = () => green !== undefined
+const tape = new Replay()
+let stats, classificationTime
+const replay = broadcast(car, cam, tape, clock, () => menu('Stage complete'))
+const raceSeconds = () => (performance.now() - green) / 1000
+
+function leave() {
+  link?.close()
+  link = room = green = undefined
+  seat = 0
+  $('hud').classList.remove('live')
+  reset()
+}
+
+function connect(code) {
+  const name = $('driver').value.trim()
+  localStorage.setItem('ridgeline.driver', name)
+  const settings = { stage: max(stage, 0), weather: conditions.indexOf(weather), period: timeOfDay, difficulty }
+  initAudio()
+  menu('Connecting', leave)
+  link = joinRoom(settings, code, name, message => {
+    switch (message.type) {
+      case 'seat':
+        seat = message.id
+        break
+      case 'lobby':
+        room = message
+        room.host = room.players[0].id
+        menu('Race room', leave)
+        break
+      case 'load':
+        green = Infinity
+        weather = conditions[room.settings.weather]
+        timeOfDay = room.settings.period
+        $('hud').classList.add('live')
+        select(room.settings.stage)
+        initAudio()
+        // Allow a frame for the track and materials to compile before reporting ready.
+        requestAnimationFrame(() => requestAnimationFrame(() => link?.send({ type: 'ready' })))
+        break
+      case 'start':
+        green = performance.now() + message.countdown
+        break
+      case 'drive':
+        if (message.id === seat) {
+          me.time = message.time
+          if (dialog.open && finished && $('finishTime')) showResult()
+        }
+        else if (message.time || message.revision >= field[message.id].revision)
+          receivePose(field[message.id], message.pose, message.time, message.stamp)
+        break
+      case 'strategy':
+        for (const row of message.rows) {
+          const p = field[row[0]]
+          if (p?.cpu) syncDriver(p, row, world)
+        }
+        break
+      case 'contact':
+        applyContact(message.hit)
+        break
+      case 'out':
+        room.host = message.host
+        if (!message.finished) field[message.id].out = true
+        break
+    }
+  }, reason => {
+    leave()
+    menu('Multiplayer')
+    $('connection').textContent = reason
+  })
+}
+
+function showResult() {
+  const duration = me.time ?? elapsed
+  const rank = [...field].sort(compare).indexOf(me) + 1
+  $('menu-title').textContent = !others.length ? 'Time trial' : rank === 1 ? 'Victory' : 'P' + rank + ' Finish'
+  $('finishTime').textContent = clock(duration)
+  const times = stats.sectors(duration)
+  for (const [i, time] of times.entries()) $('sector' + i).textContent = clock(time)
+}
+
+function openReplay() {
+  resume()
+  dust.forEach(p => p.visible = false)
+  roost.reset()
+  skid.visible = false
+  replay.open()
+}
+
+function recordFinish(dt) {
+  if (!started || world.free) return
+  for (const p of others) p.spin = (p.spin ?? 0) - p.speed * dt * 1.92
+  if (!finished && !tape.due(elapsed)) return
+  Object.assign(me, { y: car.root.position.y - 1, heading, pitch, roll, speed: v, brake: braking })
+  const wheels = car.wheels.flatMap(({hub, tire}) =>
+    [hub.position.y, hub.rotation.y, hub.rotation.z, tire.rotation.x])
+  tape.add(elapsed, field, wheels)
+}
+
+function standings(target, results = false) {
+  const sorted = [...field].sort(compare)
+  const place = sorted.indexOf(me) + 1
+  const rows = sorted.map((p, i) => {
+    const gap = Math.round(p.s - me.s)
+    const status = p.out ? 'DNF' : p.time ? clock(p.time)
+      : results ? Math.floor(p.s) + ' m' : p === me ? (p.name === 'You' ? '—' : 'YOU') : (gap > 0 ? '+' : '') + gap + ' m'
+    return `<div class="standing ${p === me ? 'mine' : ''}" style="--car:${p.color}">
+      <b>${i + 1}</b><span>${p.name}${p.cpu ? ' <sub>AI</sub>' : ''}</span><strong>${status}</strong></div>`
+  }).join('')
+  const markup = `<div class="place">P${place} <span>/ ${field.length}</span> <small>${live() ? 'LIVE' : 'RACE'}</small></div>${rows}`
+  if (target.dataset.last !== markup) {
+    target.innerHTML = markup
+    target.dataset.last = markup
+  }
+}
+
+function impactFeedback(strength) {
+  if (strength < 1.2) return
+  shake = max(shake, min(0.72, strength / 26))
+  if (elapsed < nextBump) return
+  nextBump = elapsed + 0.16
+  if (sound && !dialog.open) audio?.hit(strength / 15, strength > 8)
+}
+
+function applyContact([id, distance, across, speed, shove, impact, tick, revision]) {
+  const p = field[id]
+  if (p.out || p.time || revision <= p.revision) return
+  p.revision = revision
+  if (p === me) {
+    if (finished) return
+    // Correct the separation without rewinding a moving car by a full
+    // network round trip. The next drive packet acknowledges this impulse.
+    const lag = clamp(raceSeconds() - tick / 60, 0, 0.12)
+    s = clamp(distance + speed * cos(heading) * lag, 0, lengths[stage])
+    x = across + speed * sin(heading) * lag
+    v = speed
+    me.shove = shove
+    impactFeedback(impact)
+    sent = -1
+  } else {
+    Object.assign(p, { s: distance, x: across, speed, shove, tick, goal: null })
+    if (p.cpu) p.y = world.surface(distance, across)
+  }
+}
+
+function moveField(dt, seconds) {
+  for (const p of others) {
+    if (p.cpu) driveCPU(p, world, weather, lengths[stage], seconds)
+    else if (p.goal) follow(p, dt, seconds)
+    else if (p.revision && !p.out && !p.time) {
+      // Coast between an impact and the first acknowledged pose.
+      p.x += (p.speed * sin(p.heading) + p.shove * cos(p.heading)) * dt
+      p.s += (p.speed * cos(p.heading) - p.shove * sin(p.heading)) * dt
+      p.shove *= Math.exp(-4 * dt)
+    }
+  }
+  if (!others.length || (live() && room.host !== seat)) return
+  Object.assign(me, { s, x, y: chassisBase() + rideHeight, heading, pitch, speed: v, slide: -lateral })
+  if (seconds >= nextPlan && seconds > 0) {
+    planPasses(field, world, seconds)
+    nextPlan = seconds + 0.2
+    if (live()) link.send({ type: 'strategy', rows: others.filter(p => p.cpu)
+      .map(strategyRow) })
+  }
+  for (let i = 0; i < field.length; i++) {
+    const a = field[i]
+    if (a === me && finished) continue
+    for (let j = i + 1; j < field.length; j++) {
+      const b = field[j]
+      if (b === me && finished) continue
+      if (contact(world, a, b) === undefined) continue
+      a.goal = b.goal = null
+    }
+  }
+  if (me.touched) {
+    s = me.s
+    x = me.x
+    v = me.speed
+    impactFeedback(me.impact)
+    me.impact = 0
+  }
+}
+
+function advanceField() {
+  const seconds = live() ? max(0, raceSeconds()) : elapsed
+  Object.assign(me, { s, x })
+  for (const p of field) {
+    if (!p.touched) continue
+    if (live() && p !== me) {
+      link.send({ type: 'contact', hit: [p.id, min(lengths[stage], p.s), p.x, p.speed,
+        p.shove, p.impact, p.cpu ? p.tick : Math.floor(seconds * 60), ++p.revision] })
+    }
+    p.impact = 0
+    p.touched = false
+    sent = -1
+  }
+  if (live() && seconds > 0 && !me.time && (finished || seconds - sent >= 0.05)) {
+    sent = seconds
+    link.send({ type: 'drive', revision: me.revision, pose: [s, x, chassisBase() + rideHeight,
+      heading, pitch, roll, dialog.open ? 0 : v, Number(braking), me.shove, -lateral] })
+  }
+  if (finished && !live()) me.time = elapsed
+  if (dialog.open && $('results')) {
+    standings($('results'), true)
+    if (finished && $('finishTime')) showResult()
+  }
+}
+
+function reset(showIntro = false) {
   silence()
-  s = 0
-  x = world.center(0)
-  heading = yaw = atan(world.slope(0))
+  replay.close()
+  skid.visible = true
+  stats = new StageStats()
+  tape.clear()
+  nextPlan = nextBump = 0
+  field = makeField(world, live() ? room.players : [{ id: 0, name: 'You' }],
+    world.free || (solo && !live()) ? 1 : colors.length, live() ? room.settings.difficulty : difficulty)
+  me = field[seat]
+  others = field.filter(p => p !== me)
+  start.reset(others.length > 0, showIntro === true && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  $('eventName').textContent = stages[stage] ?? ''
+  $('eventDetail').textContent = world.free ? '' :
+    [(lengths[stage] / 1000).toFixed(2) + ' KM', weather.name, timeOfDay].join('  /  ')
+  $('eventNumber').textContent = 'STAGE 0' + (stage + 1) + '   •   ' + field.length + ' DRIVERS'
+  car.paint.color.set(me.color)
+  s = me.s
+  x = me.x
+  sent = -1
+  heading = yaw = me.heading
+  $('order').hidden = !others.length
+  $('lights').hidden = true
+  $('online').textContent = live() ? 'Room ' + room.code : 'Multiplayer'
+  $('online').insertAdjacentHTML('afterbegin', icon('players'))
   v = elapsed = steer = lateral = shake = flash = 0
   for (const layer of [car.mud, ...car.wheels.map(w => w.layer)]) {
     layer.amount.value = 0
@@ -273,7 +525,7 @@ function reset() {
   brakeHold = false
   roost.reset()
   world.roadside?.reset()
-  world.update(0)
+  world.update(s, x)
   if (!world.free) navigatorCalls.start(world, lengths[stage])
   suspension(0, 0)
   lastTracks = null
@@ -295,7 +547,7 @@ function select(i) {
   $('info').innerHTML = world.free ? '<b>OPEN MEADOW</b> &nbsp; / &nbsp; FREE ROAM'
     : `<b>STAGE 0${i + 1}</b> &nbsp; / &nbsp; ${(lengths[i] / 1000).toFixed(2)} KM`
   applyWeather()
-  reset()
+  reset(true)
 }
 function resume() {
   dialog.close()
@@ -305,6 +557,7 @@ function resume() {
 function menu(type, back = resume, focusIndex = 0) {
   silence()
   clearKeys()
+  if (live()) type = finished ? 'Stage complete' : 'Live race'
   const choose = type === 'Stages'
   const forecast = type === 'Weather'
   dialog.className = choose ? 'tracks' : forecast ? 'forecast' : 'pause'
@@ -325,6 +578,17 @@ function menu(type, back = resume, focusIndex = 0) {
     buttons.push(b)
     return b
   }
+  function levelButton(current, inRoom) {
+    const label = () => 'AI difficulty · ' + current
+    const picker = button(label(), () => {
+      current = difficulties[(difficulties.indexOf(current) + 1) % difficulties.length]
+      difficulty = current
+      localStorage.setItem('ridgeline.difficulty', current)
+      picker.textContent = label()
+      if (inRoom) link.send({ type: 'difficulty', difficulty })
+      else for (const p of field) p.difficulty = difficulty
+    })
+  }
   function submenu(label, next) {
     const index = buttons.length
     button(label, () => menu(next, () => menu(type, back, index)))
@@ -336,9 +600,63 @@ function menu(type, back = resume, focusIndex = 0) {
     b.innerHTML = `<span>${tag}</span><strong>${name}</strong><em>${details}</em>`
     return b
   }
-  if (forecast) {
+  if (type === 'Multiplayer') {
+    article.insertAdjacentHTML('beforeend', `<p id="connection">Up to four friends on an eight-car grid. AI fills empty seats. Car contact is enabled.</p>
+      <label>Driver name<input id="driver" maxlength="12" placeholder="Driver"></label>`)
+    $('driver').value = localStorage.getItem('ridgeline.driver') || ''
+    button('Create room', () => connect(''))
+    article.insertAdjacentHTML('beforeend', '<label>Room code<input id="code" maxlength="4" placeholder="0000" autocomplete="off"></label>')
+    button('Join room', () => {
+      const code = $('code').value.trim().toUpperCase()
+      if (/^[0-9A-F]{4}$/.test(code)) connect(code)
+      else $('connection').textContent = 'Enter the four characters shown on the host screen.'
+    })
+    button('Back', back)
+  } else if (type === 'Connecting') {
+    button('Cancel', leave)
+  } else if (type === 'Race room') {
+    const { stage, weather, period } = room.settings
+    article.querySelector('.menu-help').textContent = [stages[stage], conditions[weather].name, period].join(' / ')
+    article.firstChild.style.setProperty('--scene', image('stage' + stage))
+    article.insertAdjacentHTML('beforeend', `<small>ROOM CODE</small><h1>${room.code}</h1>
+      <p>Open this game on another device and choose Multiplayer → Join room.</p>`)
+    for (const p of room.players) {
+      const row = document.createElement('div')
+      row.className = 'standing'
+      row.style.setProperty('--car', colors[p.id])
+      row.textContent = p.name + (seat === p.id ? ' · YOU' : '') + (p === room.players[0] ? ' · HOST' : '')
+      article.append(row)
+    }
+    if (room.host === seat) {
+      button('Start race', () => link.send({ type: 'launch' }))
+      levelButton(room.settings.difficulty, true)
+    } else article.insertAdjacentHTML('beforeend', `<p>AI difficulty · ${room.settings.difficulty} · Waiting for host to start</p>`)
+    button('Leave room', leave)
+  } else if (type === 'Stage complete') {
+    dialog.classList.add('finish')
+    article.querySelector('small').textContent = others.length ? 'RACE RESULTS   /   ' + me.difficulty.toUpperCase() : 'STAGE COMPLETE'
+    article.insertAdjacentHTML('beforeend', `<section class="summaryPanel">
+      <small>Stage time</small><strong id="finishTime"></strong>
+      <div class="metrics"><span>Top speed<b>${Math.round(stats.topSpeed)} km/h</b></span>
+      <span>Air time<b>${stats.airTime.toFixed(1)} s</b></span></div>
+      ${[0,1,2].map(i => `<div class="sector">Sector 0${i+1}<b id="sector${i}"></b></div>`).join('')}
+      </section>${others.length ? '<div id="results"></div>' : ''}`)
+    showResult()
+    if (tape.count > 1) button('Watch replay', openReplay)
+    if (live()) button('Leave race', leave)
+    else {
+      button('Next stage', () => select((stage + 1) % stages.length))
+      button('Restart stage', reset)
+      submenu('Select stage', 'Stages')
+    }
+  } else if (live()) {
+    article.insertAdjacentHTML('beforeend', '<p>The race clock keeps running.</p>')
+    button('Continue racing', resume)
+    article.insertAdjacentHTML('beforeend', `<p>AI difficulty · ${room.settings.difficulty}</p>`)
+    article.insertAdjacentHTML('beforeend', '<div id="results"></div>')
+    button('Leave race', leave)
+  } else if (forecast) {
     let selected = weather, period = timeOfDay
-    const periods = ['Day', 'Sunset', 'Night']
     const times = periods.map((name, i) => {
       const b = button(name, () => {
         period = name
@@ -385,14 +703,18 @@ function menu(type, back = resume, focusIndex = 0) {
     buttons[focusIndex].setAttribute('aria-current', 'true')
     button('Back', back).className = 'back'
   } else {
-    if (finished) {
-      article.innerHTML += `<p>${stages[stage]} · ${clock(elapsed)} · ${Math.round(s)} m</p>`
-      button('Next stage', () => select((stage + 1) % stages.length))
-    } else button('Resume', resume)
+    button('Resume', resume)
     button(world.free ? 'Reset car' : 'Restart stage', reset)
+    submenu('Multiplayer', 'Multiplayer')
+    if (!world.free) button(solo ? 'Race with AI' : 'Solo time trial', () => {
+      solo = !solo
+      localStorage.setItem('ridgeline.solo', solo)
+      reset()
+    })
+    if (others.length) levelButton(difficulty, false)
     if (!world.free) button('Free Roam', () => select(-1))
     submenu('Select stage', 'Stages')
-    if (!finished) submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
+    submenu(`Weather · ${weather.name} · ${timeOfDay}`, 'Weather')
     const graphics = button(`Graphics · ${quality}`, () => {
       quality = qualityModes[(qualityModes.indexOf(quality) + 1) % qualityModes.length]
       localStorage.setItem('ridgeline.graphics', quality)
@@ -401,7 +723,7 @@ function menu(type, back = resume, focusIndex = 0) {
     })
     article.insertAdjacentHTML(
       'beforeend',
-      '<p>WASD / Arrows · Space handbrake · C camera<br>R restart · M sound · T weather · G stages · F free roam<br>H hide/show HUD</p>',
+      '<p>WASD / Arrows · Space handbrake · C camera<br>R restart · M sound · T weather · G stages · F free roam<br>H hide/show HUD<br>Pad: triggers + left stick · A handbrake · Y camera<br>View restart · Menu pause</p>',
     )
   }
   dialog.oncancel = (e) => {
@@ -409,12 +731,19 @@ function menu(type, back = resume, focusIndex = 0) {
     if (type !== 'Stage complete') back()
   }
   dialog.onkeydown = (e) => {
+    if (document.activeElement?.tagName === 'INPUT') {
+      if (e.code === 'Enter') {
+        e.preventDefault()
+        buttons[document.activeElement.id === 'code' ? 1 : 0].click()
+      }
+      return
+    }
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
       e.preventDefault()
       if (!e.repeat) document.activeElement.click()
       return
     }
-    if (e.code === 'KeyP' && !finished) {
+    if (e.code === 'KeyP' && !finished && (!link || live())) {
       e.preventDefault()
       if (!e.repeat) resume()
       return
@@ -435,9 +764,12 @@ function menu(type, back = resume, focusIndex = 0) {
     const distance = b => abs(b.offsetLeft - current.offsetLeft)
     buttons.filter(b => b.offsetTop === row).sort((a, b) => distance(a) - distance(b))[0].focus()
   }
+  if ($('results')) standings($('results'), true)
   if (!dialog.open) dialog.showModal()
   buttons[focusIndex].focus()
 }
+$('skip').onclick = () => start.skip(live())
+$('online').onclick = () => menu('Multiplayer')
 $('pause').onclick = () => menu('Paused')
 $('weather').onclick = () => menu('Weather')
 $('stage').onclick = () => menu('Stages')
@@ -456,6 +788,21 @@ function clearKeys() {
 window.onkeydown = (e) => {
   if (e.defaultPrevented || e.repeat) return
   if (dialog.open) return
+  if (replay.active) {
+    if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') return
+    if (e.code !== 'Tab') {
+      e.preventDefault()
+      replay.key(e.code)
+    }
+    return
+  }
+  if (e.code === 'Enter' && !$('skip').hidden) {
+    e.preventDefault()
+    start.skip(live())
+    return
+  }
+  if (live() && ['KeyR', 'KeyG', 'KeyT', 'KeyF'].includes(e.code)) return
+  if (e.code === 'KeyL') return menu('Multiplayer')
   if (e.code === 'KeyR') return reset()
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault()
@@ -474,7 +821,23 @@ window.onkeydown = (e) => {
 window.onkeyup = (e) => (keys[e.code] = false)
 window.onblur = () => {
   clearKeys()
-  if (started && !dialog.open) menu('Paused')
+  if (!replay.active && (started || start.signal) && !dialog.open) menu('Paused')
+}
+// A Bluetooth pad dropping out mid-stage pauses, just like losing focus.
+window.addEventListener('gamepaddisconnected', window.onblur)
+function pollPad() {
+  const before = pad.pressed
+  const pads = document.hasFocus() ? [...(navigator.getGamepads?.() ?? [])] : []
+  pad = readPad(pads.find(supported))
+  for (const code in pad.pressed) {
+    if (!pad.pressed[code] || before[code]) continue
+    initAudio()
+    const press = new KeyboardEvent('keydown', { code, cancelable: true })
+    if (!dialog.open) {
+      if (replay.active || code.startsWith('Key') || code === 'Enter') window.dispatchEvent(press)
+    } else if (code === 'Escape') dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    else dialog.dispatchEvent(press)
+  }
 }
 document.querySelectorAll('[data-key]').forEach((b) => {
   b.onpointerdown = (e) => {
@@ -485,17 +848,46 @@ document.querySelectorAll('[data-key]').forEach((b) => {
   b.onlostpointercapture = () => (keys[b.dataset.key] = false)
 })
 select(0)
-function crash(impact) {
-  if (flash > 0) return
-  if (sound) audio?.hit(impact / 24, true)
-  shake = min(1, impact / 30)
-  flash = 0.42
-  v *= 0.62
-  lateral = turnRate = drift = 0
-  const side = Math.sign(x - world.center(s))
-  heading = atan(world.slope(s + v * 0.2)) - side * 0.16 * Math.sign(v)
-  x = world.center(s) + side * (stage === 3 ? 3 : 3.6)
-  for (let j = 0; j < 15; j++) puff()
+function scrape(impact, side, dt) {
+  // A grazing contact costs little speed. Even sustained wall contact
+  // leaves steering available without resetting heading or drift.
+  if (impact <= 0) return
+  const dir = Math.sign(v)
+  turnRate -= side * dir * min(1, impact / 4) * dt * 14
+  if (flash > 0 || impact < 1.5) return
+  flash = 0.26
+  v -= dir * min(abs(v) * 0.68, impact * 0.68)
+  me.shove -= side * min(5, impact * 0.3)
+  impactFeedback(impact)
+  for (let j = 0; j < min(8, impact); j++) puff()
+}
+
+function roadEdge(previous, previousX, dt, margin) {
+  const center = world.center(s)
+  const offset = x - center
+  const before = previousX - world.center(previous)
+  const side = Math.sign(offset)
+  if (world.space || stage === 3) {
+    const limit = world.space ? 6.7 : 3.97
+    if (abs(offset) > limit) {
+      const normalSpeed = side * (offset - before) / dt / Math.hypot(1, world.slope(s))
+      x = center + side * limit
+      scrape(normalSpeed, side, dt)
+    }
+    return
+  }
+  x = center + runoffOffset(before, offset, margin.outer)
+  if (flight || abs(offset) < 5) return
+  for (const [start, chunk] of world.chunks) {
+    if (s < start - 7 || s > start + 107) continue
+    for (const [z, X, r] of chunk.objects) {
+      const hit = deflect(x, s, previousX, previous, X, z, r + 1.3, dt)
+      if (!hit) continue
+      x = hit.x
+      s = max(0, hit.s)
+      scrape(hit.impact, side, dt)
+    }
+  }
 }
 function chassisBase() {
   if (world.free) return world.surface(s, x)
@@ -570,10 +962,10 @@ function suspension(dt, acceleration) {
   }
 }
 function physics(dt) {
-  const gas = keys.KeyW || keys.ArrowUp,
-    brake = keys.KeyS || keys.ArrowDown,
-    hand = keys.Space
-  if (gas || brake) started = true
+  const gas = throttle(),
+    brake = keys.KeyS || keys.ArrowDown ? 1 : pad.brake,
+    hand = handbrake()
+  if (gas || brake || live() || start.enabled && start.ready) started = true
   if (!started || finished) return
   elapsed += dt
   flash = max(0, flash - dt)
@@ -586,39 +978,53 @@ function physics(dt) {
     suspension(dt, 0)
     return
   }
-  const offset = x - world.center(s),
-    off = !world.free && !world.space && abs(offset) > 4.7
+  const offset = x - world.center(s)
+  const margin = world.free || world.space || stage === 3 ? null : shoulder(world, offset, v)
+  const off = margin && abs(offset) > 4.7
   const surface = surfaceAt(world, s, weather)
-  const grip = flight ? 0 : surface.grip * weatherGrip(surface, weather) * (off ? 0.72 : 1)
-  const target = Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft))
+  const grip = flight ? 0 : surface.grip * weatherGrip(surface, weather) * (margin?.grip ?? 1)
+  const target = clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
   steer += (target - steer) * min(1, dt * 7)
   const dir = Math.sign(v),
     speed = abs(v)
   // Hold at zero after stopping. A fresh brake press engages reverse.
   brakeHold = brake && (brakeHold || v > 0)
   braking = hand || brakeHold
-  const force = brakeHold ? (world.space ? -48 : -36 * surface.brake) : gas ? (world.space ? 27 : 16) : brake ? -6 : 0
+  const force = brakeHold ? (world.space ? -48 : -36 * surface.brake) * brake : gas ? (world.space ? 27 : 16) * gas : -6 * brake
   const grade = world.free ? fieldGrade(heading, 1)
     : (world.height(s + 1) - world.height(s - 1)) * 0.5 * cos(heading)
   const resistance =
-    0.00285 * v * v + (flight ? 0 : surface.drag + (off ? 4 : 0) + (hand ? 13 : 0) + 9.81 * grade * dir)
+    0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + 9.81 * grade * dir)
   const oldV = v
   v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10, world.space ? 94 : 69)
   if (hand && speed < 0.2) v = 0
   // Break rear traction under power or with a handbrake tap. Rebuild grip
   // progressively so countersteering can catch the slide before it snaps back.
   const corner = T.MathUtils.smoothstep(abs(steer), 0.22, 0.9)
-  const breakaway = hand ? 1 : corner * (gas ? 0.78 : 0.38)
+  const breakaway = hand ? 1 : corner * (0.38 + 0.4 * gas)
   const targetDrift = flight ? 0 : breakaway * T.MathUtils.smoothstep(v, 5, hand ? 11 : 19)
   drift += (targetDrift - drift) * (1 - Math.exp(-dt * (targetDrift > drift ? 9 : 2.8)))
   const traction = grip * (1 - 0.25 * min(1, abs(force) / 17))
   const lock = min(world.trial ? 2.2 : 1.6, (world.space ? 58 : world.free ? 47 : 30) / (speed + 2))
   const turn = steer * clamp(v * 0.15, -1, 1) * lock * traction * (1 + drift * (hand ? 0.72 : 0.32))
   const align = world.free ? 0 : (atan(world.slope(s + v * 0.32)) - heading) * min(1, speed / 10) * (1 - drift * 0.68)
-  turnRate += (turn + (hand || flight ? 0 : align * (1 + speed * 0.035)) - turnRate) * dt * 11
+  // Only assist well beyond the shoulder. Ease the nose back toward the
+  // road tangent without taking over a deliberate drift near the edge.
+  const recovery = !flight && margin?.deep
+    ? margin.deep * min(speed / 6, 1) * (2.8 * (atan(world.slope(s)) - heading) - Math.sign(offset) * dir * 1.15)
+    : 0
+  turnRate += (turn + recovery + (hand || flight ? 0 : align * (1 + speed * 0.035)) - turnRate) * dt * 11
   heading += turnRate * dt
   if (!world.free) heading = clamp(heading, -1.18, 1.18)
-  const rearGrip = grip * surface.bite * (6.6 - 5.35 * drift)
+  // On loose ground full lock otherwise sustains a slide even when the
+  // driver is actively countersteering back toward the road.
+  const edgeGrip = margin ? T.MathUtils.smoothstep(abs(offset), 5, 9)
+    : world.space ? T.MathUtils.smoothstep(abs(offset), 5.7, 6.7)
+    : stage === 3 ? T.MathUtils.smoothstep(abs(offset), 3, 3.97) : 0
+  const counter = !hand && !flight
+    ? edgeGrip * max(0, -Math.sign(offset) * steer * dir)
+    : 0
+  const rearGrip = grip * surface.bite * (6.6 - 5.35 * drift) + counter * 3.4
   lateral += (v * turnRate * (1 + 0.65 * drift) - lateral * rearGrip) * dt
   lateral -= weather.wind * gust * min(speed / 20, 1) * 0.17 * dt
   lateral = clamp(lateral, -speed * 0.78, speed * 0.78)
@@ -627,7 +1033,11 @@ function physics(dt) {
   const travel = dt * abs(v) / max(0.001, Math.hypot(v, lateral))
   x += (v * sin(heading) - lateral * cos(heading)) * travel
   s += (v * cos(heading) + lateral * sin(heading)) * travel
+  x += me.shove * cos(heading) * dt
+  s -= me.shove * sin(heading) * dt
+  me.shove *= Math.exp(-4 * dt)
   if (!world.free) s = max(0, s)
+  moveField(dt, elapsed)
   if (world.space) {
     // Heading is relative to the moving road tangent. Leave some steering
     // assistance at low speed, but require turn-in on high-speed bends.
@@ -654,24 +1064,7 @@ function physics(dt) {
       if (sound) audio?.hit(min(1, speed * impact / 2))
     }
   }
-  if (world.space) {
-    if (abs(x) > 6.7) {
-      crash(speed)
-      x = clamp(x, -6.7, 6.7)
-    }
-  } else if (stage === 3 && abs(x - world.center(s)) > 3.97) {
-    crash(speed)
-    x = world.center(s) + clamp(x - world.center(s), -3.97, 3.97)
-  } else if (!world.free && flight && abs(x - world.center(s)) > 8.7) {
-    crash(speed * 0.77)
-    x = world.center(s) + clamp(x - world.center(s), -8.7, 8.7)
-  } else if (!world.free && !flight && abs(x - world.center(s)) > 4.5) {
-    for (const chunk of world.chunks.values())
-      for (const [z, X, r] of chunk.objects) {
-        if (abs(s - z) < r + 1.35 && abs(x - X) < r + 1.03) crash(speed)
-      }
-    if (abs(x - world.center(s)) > 8.7) crash(speed * 0.77)
-  }
+  if (!world.free) roadEdge(previous, previousX, dt, margin)
   if (!world.free && s >= lengths[stage]) {
     s = lengths[stage]
     finished = true
@@ -691,7 +1084,7 @@ function physics(dt) {
     }
     roost.emit(dt, world, weather, x, s, heading, v, slip, false)
   }
-  if (finished) menu('Stage complete')
+  if (!world.free) stats.update(s, lengths[stage], elapsed, v, !!flight, dt)
 }
 // Roll a rounded tire footprint over the actual terrain triangles. On steep
 // faces the first contact can be well ahead of the axle or on a shoulder.
@@ -757,7 +1150,7 @@ function renderCar(dt, slipAngle) {
     if (flight) car.root.position.y += correction
     else hub.position.y += correction
     articulate()
-    if (!keys.Space || z < 0) tire.rotation.x -= v * dt * 1.92
+    if (!handbrake() || z < 0) tire.rotation.x -= v * dt * 1.92
   }
   roost.update(dt, world)
   if (!flight && !world.space)
@@ -778,6 +1171,8 @@ function renderCar(dt, slipAngle) {
   cam.fov = fov
   cam.updateProjectionMatrix()
   const airborne = !!flight
+  const terrainFollow = world.free || world.space || stage === 3 ? 0 :
+    T.MathUtils.smoothstep(abs(x - world.center(s)), 4, 7)
   const dist = [7.35 - rush * 1.05, 4.85 - rush * 0.48, -0.96][view]
     + cameraLoad * [1.18, 0.65, 0.08][view]
   const cameraHeight = [2.84 - rush * 0.36, 1.82, 1.46][view]
@@ -786,26 +1181,29 @@ function renderCar(dt, slipAngle) {
     x - sin(yaw) * dist,
     h +
       cameraHeight +
-      rideHeight * (view === 2 || airborne ? 1 : 0.32) -
+      rideHeight * (view === 2 || airborne ? 1 : 0.32 + 0.68 * terrainFollow) -
       Math.tan(cameraGrade) * dist +
       vibration,
     -s + cos(yaw) * dist,
   )
   // Keep the chase camera above the backslope when crossing sharp crests.
   const followSlope = world.free || world.trial || world.desert || world.winter
-  if (followSlope) {
+  const follow = followSlope ? 1 : terrainFollow
+  if (follow) {
     const floor = world.surface(-cam.position.z, cam.position.x)
-    cam.position.y = max(cam.position.y, floor + (view === 2 ? 1.1 : 1.55))
+    cam.position.y += follow * max(0, floor + (view === 2 ? 1.1 : 1.55) - cam.position.y)
   }
-  const cameraPitch = followSlope && view !== 2
-    ? atan((h + (airborne ? rideHeight : 0) + 1.65 - cam.position.y) / dist)
-    : cameraGrade - [0.115 - rush * 0.045, 0.042, 0.055][view]
+  const normalPitch = cameraGrade - [0.115 - rush * 0.045, 0.042, 0.055][view]
+  const aimHeight = h + (airborne ? rideHeight : terrainFollow * rideHeight) + 1.65
+  const cameraPitch = view === 2 ? normalPitch :
+    T.MathUtils.lerp(normalPitch, atan((aimHeight - cam.position.y) / dist), follow)
   cam.rotation.order = 'YXZ'
   cam.rotation.set(
     cameraPitch + cameraLoad * 0.024,
     -yaw,
     lateral * 0.004 + vibration * 0.1,
   )
+  if (start.intro) flyover(cam, world, start.intro)
   cam.updateMatrixWorld()
   sunScreen.copy(cam.position).addScaledVector(sunDirection, 180).project(cam)
   sun.target.position.set(x, h + (airborne ? rideHeight : 0), -s - (world.free ? 0 : 10))
@@ -824,21 +1222,37 @@ function renderCar(dt, slipAngle) {
       : typeof gear === 'number'
         ? 0.19 + (0.78 * (speed - (gear - 1) * gearRange)) / gearRange
         : 0.15 + speed * 0.065
-  if (sound && started && !finished)
+  const revving = !start.ready && start.remaining <= 3
+  if (revving) rpm = 0.14 + throttle() * (0.68 + 0.06 * sin(start.remaining * 23))
+  arch(world, s, start.signal, start.enabled, start.ready)
+  const opponent = drawRivals(others, world, cam, s, x, dt, puff, quality)
+  if (sound && (started || revving) && !finished)
     audio?.update({
       speed,
+      opponent,
+      revving,
       gear,
       rpm,
       stage,
       view,
       air: !!flight,
       travel: verticalSpeed,
-      gas: keys.KeyW || keys.ArrowUp,
+      gas: throttle(),
       slip: braking ? Math.sign(lateral || 1) * speed * 0.22 : lateral,
     })
 }
 const ctx = $('map').getContext('2d')
 function hud(slipAngle) {
+  if (others.length) standings($('order'))
+  const presenting = start.intro > 0.05
+  $('hud').classList.toggle('presenting', presenting)
+  $('intro').hidden = !presenting
+  $('skip').hidden = !presenting && (live() || !start.signal || start.ready)
+  if (!$('skip').hidden) $('skip').textContent = presenting ? 'Skip intro  ›' : 'Start now  ›'
+  const lights = $('lights')
+  lights.hidden = !start.signal
+  lights.dataset.signal = start.signal
+  $('countdown').textContent = start.ready ? 'GO' : Math.ceil(start.remaining)
   if (!world.free) {
     navigatorCalls.update(s, v)
     $('timer').textContent = clock(elapsed)
@@ -849,8 +1263,8 @@ function hud(slipAngle) {
   $('notice').textContent =
     flight
       ? ''
-      : !world.free && !world.space && abs(x - world.center(s)) > 5
-        ? 'OFF TRACK'
+      : !world.free && !world.space && abs(x - world.center(s)) > 8
+        ? (x > world.center(s) ? '‹  ROAD LEFT' : 'ROAD RIGHT  ›')
         : drift > 0.35 && abs(slipAngle) > 0.22
           ? `DRIFT  ${Math.round(abs(slipAngle) * 180 / PI)}°`
           : ''
@@ -884,6 +1298,17 @@ function hud(slipAngle) {
   path(-170, ahead, '#111b22ad', 21)
   path(-170, 0, '#ffffff80', 11)
   path(0, ahead, 'white', 11)
+  for (const p of others) {
+    if (p.out || p.time || abs(p.s - s) > ahead) continue
+    const [dx, dz] = relative(world, s, x, p)
+    ctx.beginPath()
+    ctx.arc(dx * (world.space ? 0.9 : 3.55), dz * (world.space ? 0.9 : 1.64), 11, 0, 2 * PI)
+    ctx.fillStyle = p.color
+    ctx.strokeStyle = '#101922'
+    ctx.lineWidth = 5
+    ctx.fill()
+    ctx.stroke()
+  }
   ctx.restore()
   ctx.save()
   ctx.translate(205, 254)
@@ -909,16 +1334,67 @@ function frame(now) {
   const delta = (now - last) / 1000,
     dt = min(0.09, delta)
   last = now
-  if (dialog.open) return
+  pollPad()
+  if (dialog.open || replay.active) {
+    if (live()) {
+      const seconds = max(0, raceSeconds())
+      if (!finished) elapsed = seconds
+      moveField(dt, seconds)
+      advanceField()
+    } else if (finished && others.some(p => !p.time)) {
+      // Let the rest of the field cross the line without advancing the
+      // player's timer or writing to the sealed replay.
+      const until = classificationTime + min(delta, 0.25)
+      while (classificationTime < until) {
+        const step = min(1 / 60, until - classificationTime)
+        classificationTime += step
+        moveField(step, classificationTime)
+      }
+      advanceField()
+    }
+    if (replay.active) {
+      const focus = replay.draw(min(0.25, delta), world, seat, drawRivals, quality)
+      sun.target.position.set(focus.x, focus.y, -focus.s)
+      sun.position.copy(sun.target.position).addScaledVector(sunDirection, 56)
+      for (const {side, light} of headlights) {
+        const aim = focus.heading + side * 0.065
+        light.position.set(focus.x + 1.78 * sin(aim) + side * 0.69 * cos(aim),
+          focus.y + 1.06, -focus.s - 1.78 * cos(aim) + side * 0.69 * sin(aim))
+        light.target.position.set(focus.x + 23 * sin(aim), focus.y + 0.28 + 23 * sin(focus.pitch), -focus.s - 23 * cos(aim))
+      }
+      const night = timeOfDay === 'Night'
+      photograph(scene, 0, null, night ? 0.92 : world.winter ? 0.78 : world.desert ? 0.83 : 1,
+        weather.wet && !world.space ? (stage === 3 ? 1 : 0.44) : 0, quality)
+      replay.savePhoto(renderer.domElement)
+    }
+    return
+  }
   gust = 1 + 0.4 * sin(now * 0.002) + 0.22 * sin(now * 0.005)
   const night = timeOfDay === 'Night'
   particles(dt, weather, night, gust)
-  for (let left = dt; left > 0; left -= 1 / 120) physics(min(left, 1 / 120))
+  // Low frame rates must not make a live car run in slow motion against
+  // a wall-clock field. Bound catch-up after a suspended browser tab.
+  const previousSignal = start.signal
+  start.update(dt, throttle() || keys.KeyS || keys.ArrowDown || pad.brake, live() ? raceSeconds() : undefined)
+  if (start.signal && start.signal !== previousSignal && sound) audio?.cue(start.signal === 4)
+  let simulation = start.ready ? dt : 0
+  if (live()) {
+    const seconds = max(0, raceSeconds())
+    simulation = min(0.5, delta, max(0, seconds - elapsed))
+    elapsed = seconds - simulation
+  }
+  for (let left = simulation; left > 0; left -= 1 / 120) physics(min(left, 1 / 120))
   world.update(s, x)
+  advanceField()
   world.roadside?.update(elapsed)
   tracks()
   const slipAngle = atan(lateral / max(1, abs(v)))
   renderCar(dt, slipAngle)
+  recordFinish(dt)
+  if (finished) {
+    classificationTime = elapsed
+    menu('Stage complete')
+  }
   hud(slipAngle)
   reflectLandscape()
   photograph(scene, abs(v), night || world.space || weather.fog ? null : sunScreen,

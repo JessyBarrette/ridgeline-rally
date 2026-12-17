@@ -3,7 +3,7 @@ import { oceanMaterial, oceanStrip } from './ocean.js'
 import { hazeMaterial, hazeSection, wind } from './atmosphere.js'
 import { batch } from './buggy.js'
 import { cityScenery } from './city.js'
-import { orbit, orbitLength } from './orbit.js'
+import { orbit } from './orbit.js'
 import { fieldHeight, meadow } from './meadow.js'
 import { firCrown, meadowGrass, palmCrown } from './foliage.js'
 import { relief } from './relief.js'
@@ -14,7 +14,8 @@ export const stages = [
   'Alpine Pass', 'Sunset Coast', 'Jungle Run', 'Metro Sprint',
   'Ridge Trial', 'Orbital Rush', 'Desert Dunes', 'Frost Summit',
 ]
-export const lengths = [3200, 2800, 3600, 3000, 800, orbitLength, 3600, 2700]
+import { lengths } from './grid.js'
+export { lengths }
 const { sin, cos, abs, max, min } = Math
 const loader = new T.TextureLoader(),
   maps = {}
@@ -265,13 +266,15 @@ export function landscape(scene, stage) {
       return height(s) + T.MathUtils.smoothstep(d, 1, 33) * sand + d * 0.055
     }
     if (beach && x > 0) return height(s) * max(0, 1 - d / 8) - d * 0.21
+    // Give the verge a gradual crossfall before the hillside rises.
+    const rough = 0.22 + 0.78 * T.MathUtils.smoothstep(d, 2.5, 8)
     const side = Math.sign(x)
     const relief = ridge(s, side) * (jungle ? 0.81 : 0.62) - clearing(s, side) * 0.42
     return (
-      height(s) + (winter ? 0.9 + min(18, d * 0.56) : 0) +
-      relief * min(22, max(0, d - 2)) +
-      d * (0.215 + 0.19 * sin(s / 31 + Math.sign(x) * 2) + 0.12 * sin(s / 9 + x * 0.12)) +
-      min(1, d * 0.42) * (0.31 * sin(x * 2 + s / 3) + 0.42 * cos(s / 5 - x) + 0.17 * sin(x * 4 + s * 2))
+      height(s) + (winter ? 0.9 + min(18, d * 0.56 * rough) : 0) +
+      rough * relief * min(22, max(0, d - 2)) +
+      rough * d * (0.215 + 0.19 * sin(s / 31 + Math.sign(x) * 2) + 0.12 * sin(s / 9 + x * 0.12)) +
+      rough * min(1, d * 0.42) * (0.31 * sin(x * 2 + s / 3) + 0.42 * cos(s / 5 - x) + 0.17 * sin(x * 4 + s * 2))
     )
   }
   const lam = (map, color = 0xffffff) => new T.MeshLambertMaterial({ map, color, side: T.DoubleSide })
@@ -636,7 +639,7 @@ export function landscape(scene, stage) {
       if (!desert && (!beach || dir === -1)) {
         for (let i = 0; i < (beach ? 18 : 145); i++) {
           const s = start + rand() * 100,
-            dx = dir * (7.9 + rand() ** 1.5 * 47),
+            dx = dir * (11.8 + rand() ** 1.5 * 43.1),
             x = center(s) + dx,
             y = ground(s, dx) - (id === 0 ? 1.45 : 0.6)
           const open = clearing(s, dir)
@@ -687,10 +690,10 @@ export function landscape(scene, stage) {
         }
         for (let i = 0; i < 110; i++) {
           const s = start + rand() * 100,
-            dx = dir * (5.9 + rand() ** 1.6 * 21),
+            dx = dir * (11.2 + rand() ** 1.6 * 15.7),
             x = center(s) + dx
           const r = min(
-            (abs(dx) - 4.8) * 0.7,
+            (abs(dx) - 10.3) * 0.82,
             (0.18 + rand() ** 3 * min(4, (abs(dx) - 5) * 0.62)) *
               (beach ? 0.62 : 1) *
               (1 - 0.75 * clearing(s, dir) + 0.6 * ridge(s, dir)),

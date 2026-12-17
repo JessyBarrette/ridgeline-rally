@@ -14,6 +14,16 @@
           ><strong id="name">Alpine Pass</strong><i data-icon="down"></i><small id="info"></small
         ></span>
       </button>
+      <section id="race">
+        <button id="online" title="Multiplayer (L)"><i data-icon="players"></i> Multiplayer</button>
+        <div id="order"></div>
+      </section>
+      <section id="intro" hidden>
+        <small id="eventNumber"></small><strong id="eventName"></strong><span id="eventDetail"></span>
+      </section>
+      <button id="skip" hidden>Skip intro</button>
+      <div id="lights" hidden><div class="lamps"><span></span><span></span><span></span></div>
+        <strong id="countdown"></strong></div>
       <section id="timing">
         <div><i data-icon="timer"></i><b id="timer">00:00.000</b></div>
         <div class="progress">
@@ -56,6 +66,20 @@
       </aside>
       <div id="notice"></div>
     </main>
+    <section id="replay" hidden aria-label="Finish replay">
+      <div class="onAir">REPLAY <span id="elapsed"></span></div>
+      <div id="transport">
+        <div id="tips" hidden><small>Drag to orbit · Scroll to zoom · H hides controls</small>
+          <button id="capture">Save PNG</button></div>
+        <input id="seek" type="range" step="0.001" aria-label="Replay position">
+        <div>
+          <button id="play">Pause</button>
+          <button id="angle" title="Change camera (C)">Director</button>
+          <button id="rate" title="Playback speed (S)">1×</button>
+          <button id="resultsButton">Results</button>
+        </div>
+      </div>
+    </section>
     <dialog aria-labelledby="menu-title"><article></article></dialog>
     <script type="module" src="/main.js"></script>
   </body>

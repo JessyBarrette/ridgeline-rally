@@ -71,11 +71,11 @@ export function roadside(chunks, surface) {
       }
       return impact
     },
-    update(time) {
+    update(time, replay = false) {
       if (!impacts.size) return
       for (const chunk of chunks.values()) for (const prop of chunk.props) {
         const hit = impacts.get(prop.id)
-        if (hit && !prop.settled) pose(prop, hit, time - hit.time)
+        if (hit && (replay || !prop.settled)) pose(prop, hit, Math.max(0, time - hit.time))
       }
     },
     reset() {

@@ -62,6 +62,7 @@ export function createSound() {
   }
   const left = layer(exhaust(ctx, 0), 'lowpass', 600, -0.32)
   const right = layer(exhaust(ctx, 1), 'lowpass', 900, 0.32)
+  const rival = layer(exhaust(ctx, 2), 'lowpass', 680)
   const intake = layer(noise, 'bandpass', 580, 0, 2.5)
   const wind = [layer(noise, 'lowpass', 400, -0.87), layer(noise, 'lowpass', 430, 0.87)]
   const tires = layer(noise, 'bandpass', 680, 0, 0.65)
@@ -97,12 +98,23 @@ export function createSound() {
       smooth(master.gain, 0, 0.008)
       lastGear = 'N'
     },
+    cue(green) {
+      const tone = ctx.createOscillator(), env = ctx.createGain()
+      const now = ctx.currentTime, duration = green ? 0.38 : 0.14
+      tone.frequency.value = green ? 1050 : 525
+      env.gain.setValueAtTime(0, now)
+      env.gain.linearRampToValueAtTime(0.24, now + 0.006)
+      env.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+      tone.connect(env).connect(bus)
+      tone.start(now)
+      tone.stop(now + duration)
+    },
     hit(strength, crash = false) {
       const power = Math.min(1, strength)
       burst(195, 5 * power, 0.38)
       burst(crash ? 4200 : 1400, power * (crash ? 1.1 : 0.6), 0.22)
     },
-    update({ speed, gear, rpm, gas, slip, air, travel, stage, view }) {
+    update({ speed, gear, rpm, gas, slip, air, travel, stage, view, opponent, revving }) {
       const city = stage === 3,
         now = ctx.currentTime
       if (typeof lastGear === 'number' && typeof gear === 'number' && gear !== lastGear) {
@@ -110,9 +122,9 @@ export function createSound() {
         if (gear > lastGear) shift = now + 0.095
       }
       lastGear = gear
-      const throttle = now < shift ? 0.18 : gas ? 1 : 0.38
+      const throttle = now < shift ? 0.18 : 0.38 + 0.62 * gas
       const fast = Math.min(speed / 60, 1)
-      const spin = typeof gear === 'number' ? rpm * 0.61 + (gear > 1 ? 0.27 : 0.11) : rpm * 0.82
+      const spin = revving ? rpm : typeof gear === 'number' ? rpm * 0.61 + (gear > 1 ? 0.27 : 0.11) : rpm * 0.82
       const revs = 0.34 + spin * 1.96 + (air && gas ? 0.42 : 0) + 0.012 * Math.sin(now * 21)
       smooth(master.gain, view === 2 ? 0.68 : 0.8)
       smooth(echo.gain, city ? 0.245 : 0.042)
@@ -120,6 +132,11 @@ export function createSound() {
         smooth(layer.rate, revs * (layer === left ? 1 : 1.012), 0.061)
         smooth(layer.hz, 310 + revs * 260 + throttle * 710)
         smooth(layer.volume, 0.24 + 0.28 * throttle)
+      }
+      smooth(rival.volume, opponent ? 0.31 * (1 - opponent.distance / 42) ** 2 : 0)
+      if (opponent) {
+        smooth(rival.rate, 0.54 + Math.abs(opponent.speed) * 0.028)
+        smooth(rival.pan, Math.tanh(opponent.dx / 5))
       }
       smooth(intake.hz, 235 + revs * 310)
       smooth(intake.volume, 0.34 * throttle * spin)

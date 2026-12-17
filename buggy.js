@@ -374,5 +374,5 @@ export function buggy(reflections) {
   for (const s of [-1, 1]) box(paint, s * 0.98, 0, 0, 0.04, 0.2, 0.46).rotation.x = -0.12
   batch(wing)
   batch(body)
-  return { root, body, wheels, mud, halo, lamp }
+  return { root, body, wheels, mud, halo, lamp, paint }
 }
