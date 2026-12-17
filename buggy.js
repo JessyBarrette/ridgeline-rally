@@ -26,7 +26,7 @@ export function buggy(reflections) {
   const root = new T.Group(),
     body = new T.Group(),
     wheels = [],
-    mud = { ...coating(), rain: { value: 0 } }
+    mud = { ...coating(), rain: { value: 0 }, snow: { value: 0 } }
   root.add(body)
   const material = (color, metalness = 0.15, roughness = 0.55) =>
     new T.MeshStandardMaterial({ color, metalness, roughness })
@@ -47,6 +47,7 @@ export function buggy(reflections) {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.dirt = layer.amount
       shader.uniforms.rain = mud.rain
+      shader.uniforms.settled = mud.snow
       shader.uniforms.rubberSurface = { value: isTire ? 1 : 0 }
       shader.uniforms.soilColor = layer.color
       shader.uniforms.splatter = { value: splatter }
@@ -72,7 +73,7 @@ export function buggy(reflections) {
           '#include <begin_vertex>\nlocal=position; faceDir=normal;',
         )
       shader.fragmentShader =
-        'uniform samplerCube scenery; uniform float gloss, dirt, rubberSurface, rain; uniform vec3 soilColor; uniform sampler2D splatter; varying vec3 local, faceDir;\n' +
+        'uniform samplerCube scenery; uniform float gloss, dirt, rubberSurface, rain, settled; uniform vec3 soilColor; uniform sampler2D splatter; varying vec3 local, faceDir;\n' +
         shader.fragmentShader
           .replace(
             '#include <color_fragment>',
@@ -98,7 +99,11 @@ export function buggy(reflections) {
         diffuseColor.rgb *= 1.-.24*wet;
         vec3 clay = soilColor * (.45 + soil.b*1.4 + soil.g*.32) * (1.-wet*.61);
         diffuseColor.rgb = mix(diffuseColor.rgb, soilColor*1.55,clamp(load*.32*soil.g,0.,.3));
-        diffuseColor.rgb = mix(diffuseColor.rgb,clay,cover*.96);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb,clay,cover*.96);
+        float powder = (1.-rubberSurface)*smoothstep(.45,.9,faceDir.y)*
+          smoothstep(.62,.95,settled*1.25+.35*soil.g);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.78,.85,.93),powder);
+        cover = max(cover,powder);`,
           )
           .replace(
             '#include <roughnessmap_fragment>',

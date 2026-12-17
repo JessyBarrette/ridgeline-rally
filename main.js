@@ -8,7 +8,8 @@ import { createRoost } from './roost.js'
 import { createSound } from './sound.js'
 import { readPad, supported } from './gamepad.js'
 import { landscape, stages, lengths } from './world.js'
-import { conditions, precipitation } from './weather.js'
+import { conditions, conditionAt, cloudOf, rainOf, precipitation } from './weather.js'
+import { waterDrag } from './puddles.js'
 import { coDriver } from './codriver.js'
 import { surfaceAt, weatherGrip, finishAt, coat } from './surfaces.js'
 import { cinema, lightProbe } from './cinema.js'
@@ -101,30 +102,46 @@ const headlights = [-1, 1].map(side => {
 // A battered car loses first the left, then both headlights.
 function headlampIntensity(side) {
   const night = timeOfDay === 'Night'
-  const base = night ? 630 : timeOfDay === 'Sunset' ? 90 : weather.fog ? 48 : 0
+  const base = night ? 630 : timeOfDay === 'Sunset' ? 90 : 48 * cloudOf(climate)
   return base * (me.damage > 0.8 || me.damage > 0.45 && side < 0 ? 0 : 1)
 }
-const particles = precipitation(scene)
-let weather = conditions[0], timeOfDay = 'Day', gust = 1
+const particles = precipitation(scene), overcast = new T.Color(0xaacaff)
+// weather is the chosen setting; climate is what it is doing right now.
+let weather = conditions[0], climate = weather, timeOfDay = 'Day', gust = 1, nextSky = 0
+function followWeather() {
+  climate = conditionAt(weather, elapsed, world)
+  if (climate.name === 'Snowstorm') climate = { ...climate, depth: min(1, elapsed / 90) }
+  // Relighting a few times a second is smooth enough for a 12 second change.
+  if ((!weather.changing && !climate.depth) || elapsed < nextSky) return
+  nextSky = elapsed + 0.2
+  relight()
+}
 function applyWeather() {
+  nextSky = 0
+  climate = conditionAt(weather, elapsed || 0, world)
+  if (climate.name === 'Snowstorm') climate = { ...climate, depth: min(1, (elapsed || 0) / 90) }
+  relight()
+  $('weather').title = `Weather (T): ${weather.name} · ${timeOfDay}`
+  $('weather').classList.toggle('active', timeOfDay !== 'Day' || weather !== conditions[0])
+}
+function relight() {
   const night = timeOfDay === 'Night', sunset = timeOfDay === 'Sunset'
   const azimuth = world.free ? -0.79 : stage === 1 ? 0.46 : [0.65, -0.35, 0.74, 0.09][world.theme]
   const altitude = world.free ? 0.43 : [0.38, 0.17, 0.34, 0.235][world.theme]
   const bearing = sunset ? atan(world.slope(0)) + 0.24 : azimuth
   sunDirection.set(sin(bearing), sunset ? 0.105 : altitude, -cos(bearing)).normalize()
-  world.setWeather(weather, night, sunset, sunDirection)
-  car.mud.rain.value = weather.wet ? 1 : 0
-  for (const { light } of headlights) light.intensity = night ? 630 : sunset ? 90 : weather.fog ? 48 : 0
-  const cloudy = !!weather.fog
-  scene.environmentIntensity = night ? 0.018 : world.space ? 0.16 : sunset ? 0.26 : cloudy ? 0.42 : 0.65
-  sun.intensity = night ? 0.035 : cloudy ? 0.68 : sunset ? 4.8 : [5.65, 5.35, 4.65, 5.1][world.theme]
-  sun.color.set(night ? 0x829aca : sunset ? 0xff913f : cloudy ? 0xaacaff : [0xffedc8, 0xffca88, 0xffedae, 0xffdeb0][world.theme])
-  ambient.intensity = night ? 0.045 : sunset ? 0.76 : cloudy ? 1.38 : 1.02
+  world.setWeather(climate, night, sunset, sunDirection)
+  car.mud.rain.value = rainOf(climate)
+  for (const { light } of headlights) light.intensity = night ? 630 : sunset ? 90 : 48 * cloudOf(climate)
+  const by = (clear, dull) => clear + (dull - clear) * cloudOf(climate)
+  scene.environmentIntensity = night ? 0.018 : world.space ? 0.16 : sunset ? 0.26 : by(0.65, 0.42)
+  sun.intensity = night ? 0.035 : by(sunset ? 4.8 : [5.65, 5.35, 4.65, 5.1][world.theme], 0.68)
+  sun.color.set(night ? 0x829aca : sunset ? 0xff913f : [0xffedc8, 0xffca88, 0xffedae, 0xffdeb0][world.theme])
+  if (!night && !sunset) sun.color.lerp(overcast, cloudOf(climate))
+  ambient.intensity = night ? 0.045 : sunset ? 0.76 : by(1.02, 1.38)
   ambient.color.set(night ? 0x86a3cf : sunset ? 0xb6b6ec : 0xe0efff)
-  fill.intensity = night ? 0.035 : sunset ? 0.32 : cloudy ? 0.56 : 0.48
+  fill.intensity = night ? 0.035 : sunset ? 0.32 : by(0.48, 0.56)
   fill.color.set(sunset ? 0xffbf92 : 0xd3e6ff)
-  $('weather').title = `Weather (T): ${weather.name} · ${timeOfDay}`
-  $('weather').classList.toggle('active', timeOfDay !== 'Day' || weather !== conditions[0])
 }
 const reflectionMap = new T.WebGLCubeRenderTarget(192)
 function configureGraphics() {
@@ -199,7 +216,7 @@ function tracks() {
   const edges = [-1.34, -0.96, 0.96, 1.34].map((d) => {
     const X = x + d * cos(heading) - 1.27 * sin(heading),
       S = s - 1.27 * cos(heading) - d * sin(heading)
-    return [X, world.surface(S, X) + 0.027, -S, finishAt(world, S, X, weather).track]
+    return [X, world.surface(S, X) + 0.027, -S, finishAt(world, S, X, climate).track]
   })
   if (lastTracks && !flash) {
     const vertices = [...lastTracks, ...edges]
@@ -231,9 +248,9 @@ function puff(X0 = x, S0 = s, angle = heading, brake = braking, slide = lateral)
   const side = (Math.random() < 0.5 ? -1 : 1) * (1 + Math.random() * 0.35)
   const X = X0 + side * cos(angle) - 1.5 * sin(angle)
   const S = S0 - 1.5 * cos(angle) - side * sin(angle)
-  const ground = finishAt(world, S, X, weather)
+  const ground = finishAt(world, S, X, climate)
   const smoke = !ground.fragments && (brake || abs(slide) > 3)
-  const strength = weather.wet ? 0.42 : smoke ? 0.35 : ground.plume
+  const strength = climate.wet > 0.5 ? 0.42 : smoke ? 0.35 : ground.plume
   if (!strength) return
   const p = dust[next++ % dust.length]
   p.strength = strength
@@ -242,7 +259,7 @@ function puff(X0 = x, S0 = s, angle = heading, brake = braking, slide = lateral)
   p.material.rotation = Math.random() * 2 * PI
   p.spread = side * (0.38 + Math.random() * 0.68)
   p.position.set(X, world.surface(S, X) + 0.16, -S)
-  p.material.color.copy(ground.color).lerp(snowColor, weather.wet ? 0.83 : 0.24)
+  p.material.color.copy(ground.color).lerp(snowColor, climate.wet > 0.5 ? 0.83 : 0.24)
   if (timeOfDay === 'Night') p.material.color.multiplyScalar(0.055)
 }
 let pad = readPad(), padDevice
@@ -271,7 +288,7 @@ let stage = 0,
   braking
 let rideHeight, verticalSpeed, pitch, roll, turnRate, pitchRate, rollRate
 let flight
-let cameraLoad, brakeHold, drift, stall, flip
+let cameraLoad, brakeHold, drift, stall, flip, soaked
 let audio,
   sound = true
 function initAudio() {
@@ -541,7 +558,9 @@ function reset(showIntro = false) {
   verticalSpeed = pitch = roll = turnRate = pitchRate = rollRate = rideHeight = 0
   flight = null
   cameraLoad = drift = 0
-  stall = flip = 0
+  stall = flip = nextSky = 0
+  car.mud.snow.value = 0
+  if (weather.changing || climate.depth) applyWeather()
   brakeHold = false
   roost.reset()
   world.roadside?.reset()
@@ -703,10 +722,10 @@ function menu(type, back = resume, focusIndex = 0) {
       b.style.setProperty('--scene', image(['weather0', 'sunset', 'weather7'][i]))
       return b
     })
-    const descriptions = ['Full visibility', 'Strong crosswinds', 'Wet surface', 'Severe gusts', 'Snow cover', 'Low visibility', 'Blowing sand']
+    const descriptions = ['Full visibility', 'Strong crosswinds', 'Wet surface', 'Severe gusts', 'Snow cover', 'Low visibility', 'Blowing sand', 'Storms come and go']
     const options = conditions.map((condition, i) =>
       card(condition.name, condition.fog ? `${condition.fog} m visibility` : 'Open view',
-        `${descriptions[i]} · ${condition.grip < 0.8 ? 'Low' : condition.grip < 1 ? 'Reduced' : 'Full'} grip`, `weather${i}`, () => {
+        `${descriptions[i]} · ${condition.grip < 0.8 ? 'Low' : condition.grip < 1 ? 'Reduced' : 'Full'} grip`, condition.changing ? 'stage0' : `weather${i}`, () => {
         selected = condition
         updateOptions()
       }),
@@ -958,7 +977,7 @@ function suspension(dt, acceleration) {
     // inside a near-vertical face: terrain colliding with the chassis,
     // not suspension travel. Cap it so the pose cannot explode.
     wheel.contact = min(tireFloor(X, S, heading + (wheel.z < 0 ? steer * 0.43 : 0)) - h, 1)
-    wheel.ground = finishAt(world, S, X, weather)
+    wheel.ground = finishAt(world, S, X, climate)
     lift += wheel.contact / 4
     tilt += (Math.sign(-wheel.z) * wheel.contact) / 4.94
     bank += (wheel.s * wheel.contact) / 4.6
@@ -1004,7 +1023,7 @@ function suspension(dt, acceleration) {
       flip = Math.sign(hillside)
       shake = max(shake, 0.5)
     }
-    roost.emit(0, world, weather, x, s, heading, v, 0, true)
+    roost.emit(0, world, climate, x, s, heading, v, 0, true)
     for (let i = 0; i < 18; i++) puff()
   }
   // Soft initial travel and progressive bump stops let the chassis rebound
@@ -1043,9 +1062,28 @@ function physics(dt) {
   const offset = x - world.center(s)
   const margin = world.free || world.space || stage === 3 ? null : shoulder(world, offset, v)
   const off = margin && abs(offset) > 4.7
-  const surface = surfaceAt(world, s, weather)
+  const surface = surfaceAt(world, s, climate)
   const punctured = me.damage > 0.7
-  const grip = (flight ? 0 : surface.grip * weatherGrip(surface, weather) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1)
+  // Deeper water under one side drags that side and pulls the nose round.
+  let water = 0, pull = 0
+  if (world.puddles && !flight && climate.wet > 0.3) {
+    for (const wheel of car.wheels) {
+      const X = x + wheel.s * 1.15 * cos(heading) - wheel.z * sin(heading)
+      const S = s - wheel.z * cos(heading) - wheel.s * 1.15 * sin(heading)
+      const depth = world.puddles.depth(S, X, climate.wet)
+      water += depth / 4
+      pull += wheel.s * depth / 4
+      if (depth > 0.15 && abs(v) > 4 && Math.random() < dt * 60) {
+        roost.splash(world, X, S, heading, v, wheel.s, depth * min(1, abs(v) / 25),
+          finishAt(world, S, X, climate).color, quality === 'Performance' ? 4 : 10)
+        puff()
+      }
+    }
+    if (water > 0.1 && !soaked && sound) audio?.splash(min(1, abs(v) / 25) * min(1, water * 2))
+  }
+  soaked = water > 0.1
+  const grip = (flight ? 0 : surface.grip * weatherGrip(surface, climate) * (margin?.grip ?? 1)) * (punctured ? 0.9 : 1) *
+    (1 - 0.35 * water * min(1, abs(v) / 25))
   const target = flip ? 0 : clamp(Number(!!(keys.KeyD || keys.ArrowRight)) - Number(!!(keys.KeyA || keys.ArrowLeft)) + pad.steer, -1, 1)
   steer += (target - steer) * min(1, dt * 7)
   const dir = Math.sign(v),
@@ -1057,7 +1095,7 @@ function physics(dt) {
   const grade = world.free ? fieldGrade(heading, 1)
     : (world.height(s + 1) - world.height(s - 1)) * 0.5 * cos(heading)
   const resistance =
-    0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + (flip ? 14 : 0) + 9.81 * grade * dir)
+    0.00285 * v * v + (flight ? 0 : surface.drag + (margin?.drag ?? 0) + (hand ? 13 : 0) + (flip ? 14 : 0) + waterDrag(water, speed) + 9.81 * grade * dir)
   const oldV = v
   v = clamp(dir * max(0, speed - dt * resistance) + force * grip * dt, brakeHold ? 0 : -10,
     (world.space ? 94 : 69) * (1 - 0.14 * me.damage) * (punctured ? 0.82 : 1))
@@ -1077,7 +1115,7 @@ function physics(dt) {
   const recovery = !flight && margin?.deep
     ? margin.deep * min(speed / 6, 1) * (2.8 * (atan(world.slope(s)) - heading) - Math.sign(offset) * dir * 1.15)
     : 0
-  turnRate += (turn + recovery + (hand || flight ? 0 : align * (1 + speed * 0.035)) - turnRate) * dt * 11
+  turnRate += (turn + recovery + pull * 0.9 * dir * min(1, speed / 20) + (hand || flight ? 0 : align * (1 + speed * 0.035)) - turnRate) * dt * 11
   heading += turnRate * dt
   if (!world.free) heading = clamp(heading, -1.18, 1.18)
   // On loose ground full lock otherwise sustains a slide even when the
@@ -1090,7 +1128,7 @@ function physics(dt) {
     : 0
   const rearGrip = grip * surface.bite * (6.6 - 5.35 * drift) + counter * 3.4
   lateral += (v * turnRate * (1 + 0.65 * drift) - lateral * rearGrip) * dt
-  lateral -= weather.wind * gust * min(speed / 20, 1) * 0.17 * dt
+  lateral -= climate.wind * gust * min(speed / 20, 1) * 0.17 * dt
   // A puncture drags its corner: a tug that grows with speed, so it pulls
   // in corners and at pace but never shoves a slow or stopped car.
   if (punctured) lateral -= min(speed / 18, 1) * 2.2 * dt
@@ -1149,13 +1187,16 @@ function physics(dt) {
   if (!flight && !world.space) {
     const slip = abs(lateral) + (braking ? speed * 0.22 : 0)
     const distance = (speed + 2 * slip) * dt
+    // Snow settles on the panels and blows thin at speed.
+    const settled = climate.name === 'Snowstorm' ? climate.count / conditions[4].count * (1 - 0.35 * min(1, speed / 40)) : 0
+    car.mud.snow.value += (settled - car.mud.snow.value) * dt * 0.05
     for (const wheel of car.wheels) {
       const neutral = rideHeight - wheel.z * Math.tan(pitch) + wheel.s * 1.15 * Math.tan(roll)
       if (wheel.contact < neutral - 0.46) continue
-      coat(wheel.layer, wheel.ground, distance, dt, weather.wet, true)
-      coat(car.mud, wheel.ground, distance / 4, dt / 4, weather.wet, false)
+      coat(wheel.layer, wheel.ground, distance, dt, rainOf(climate), true)
+      coat(car.mud, wheel.ground, distance / 4, dt / 4, rainOf(climate), false)
     }
-    roost.emit(dt, world, weather, x, s, heading, v, slip, false)
+    roost.emit(dt, world, climate, x, s, heading, v, slip, false)
   }
   if (!world.free) stats.update(s, lengths[stage], elapsed, v, !!flight, dt)
 }
@@ -1235,7 +1276,7 @@ function renderCar(dt, slipAngle) {
     if (p.visible) {
       p.life -= dt * 1.3
       p.position.y += dt * 0.75
-      p.position.x += dt * (p.spread + weather.wind * gust * 0.17)
+      p.position.x += dt * (p.spread + climate.wind * gust * 0.17)
       p.scale.setScalar((1 - p.life) * 4 + 0.65)
       p.material.opacity = p.life * p.strength
       if (p.life <= 0) p.visible = false
@@ -1352,7 +1393,9 @@ function hud(slipAngle) {
             ? 'PUNCTURED TYRE'
             : stall > 2.5
               ? 'STALLED · R RECOVERS'
-              : ''
+              : climate.arriving
+                ? { Rain: 'RAIN COMING', Snowstorm: 'SNOW COMING', Sandstorm: 'SANDSTORM COMING' }[climate.name]
+                : ''
   ticks.forEach((line, j) =>
     line.setAttribute('stroke', j >= 47 ? '#ff492c' : j < rpm * 54 ? '#ffda1a' : '#ffffffbc'),
   )
@@ -1451,14 +1494,15 @@ function frame(now) {
       }
       const night = timeOfDay === 'Night'
       photograph(scene, 0, null, night ? 0.92 : world.winter ? 0.78 : world.desert ? 0.83 : 1,
-        weather.wet && !world.space ? (stage === 3 ? 1 : 0.44) : 0, quality)
+        world.space ? 0 : (climate.wet || 0) * (stage === 3 ? 1 : 0.44), quality)
       replay.savePhoto(renderer.domElement)
     }
     return
   }
   gust = 1 + 0.4 * sin(now * 0.002) + 0.22 * sin(now * 0.005)
   const night = timeOfDay === 'Night'
-  particles(dt, weather, night, gust)
+  followWeather()
+  particles(dt, climate, night, gust)
   // Low frame rates must not make a live car run in slow motion against
   // a wall-clock field. Bound catch-up after a suspended browser tab.
   const previousSignal = start.signal
@@ -1485,9 +1529,9 @@ function frame(now) {
   }
   hud(slipAngle)
   reflectLandscape()
-  photograph(scene, abs(v), night || world.space || weather.fog ? null : sunScreen,
+  photograph(scene, abs(v), night || world.space || cloudOf(climate) > 0.3 ? null : sunScreen,
     night ? 0.92 : world.winter ? 0.78 : world.desert ? 0.83 : 1,
-    weather.wet && !world.space ? (stage === 3 ? 1 : 0.44) : 0, quality)
+    world.space ? 0 : (climate.wet || 0) * (stage === 3 ? 1 : 0.44), quality)
   tally += dt
   if (++frames === 90) {
     const previousScale = scale

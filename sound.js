@@ -109,6 +109,10 @@ export function createSound() {
       tone.start(now)
       tone.stop(now + duration)
     },
+    splash(depth) {
+      burst(900, 2.2 * depth, 0.42)
+      burst(3600, 0.9 * depth, 0.3)
+    },
     hit(strength, crash = false) {
       const power = Math.min(1, strength)
       burst(195, 5 * power, 0.38)

@@ -9,6 +9,8 @@ import { firCrown, meadowGrass, palmCrown } from './foliage.js'
 import { relief } from './relief.js'
 import { roadside } from './roadside.js'
 import { crowd } from './crowd.js'
+import { puddles, visible } from './puddles.js'
+import { cloudOf } from './weather.js'
 import boulder from './boulder.json'
 
 export const stages = [
@@ -203,6 +205,11 @@ export function landscape(scene, stage) {
     }
     return route(s)
   }
+  const standing = free || winter ? null : puddles(stage, lengths[stage], jumps, center, {
+    narrow: trial, frozen: s => id === 0 && sin(s * 0.012 - 2) > 0.45,
+  })
+  const pools = { value: Array.from({ length: visible }, () => new T.Vector4(0, 1e6, 1, 1)) }
+  const poolFill = { value: 0 }
   function terrain(s) {
     if (desert) return 6 * cos(s / 24) + 2.2 * cos(s / 10) + 9 * sin(s / 85)
     if (winter) return s * 0.055 + 12 * sin(s / 58) - 4 * sin(s / 18)
@@ -308,6 +315,8 @@ export function landscape(scene, stage) {
       shader.uniforms.skyTint = skyTint
       shader.uniforms.snowfall = snowfall
       shader.uniforms.wetness = wetness
+      shader.uniforms.pools = pools
+      shader.uniforms.poolFill = poolFill
       shader.uniforms.sand = { value: desert ? 1 : 0 }
       shader.uniforms.aggregate = { value: texture('gravel_road.webp') }
       shader.uniforms.snowDetail = { value: texture('snow_02.webp') }
@@ -321,7 +330,8 @@ export function landscape(scene, stage) {
       shader.fragmentShader =
         `uniform sampler2D skyline, aggregate, snowDetail;
          uniform vec3 skyTint;
-         uniform vec4 carPose;
+         uniform vec4 carPose, pools[${visible}];
+         uniform float poolFill;
          uniform float night, snowfall, wetness, sand, shadowStrength, brakeGlow, snowBand, roadSurface, asphalt;
          varying vec2 terrainXZ;\n` +
         shader.fragmentShader
@@ -342,6 +352,13 @@ export function landscape(scene, stage) {
           diffuseColor.rgb *= 1.+dirt*(clamp((grit-.21)*2.4,-.35,.6)-channel*.18);
           float puddle = wetness*roadSurface*smoothstep(.17,.27,
             variation+.047*channel+.027*sin(terrainXZ.y*1.3)-.12*grit);
+          float pool = 0.;
+          if(roadSurface>.5 && poolFill>0.) for(int i=0;i<${visible};i++) {
+            vec2 q = (terrainXZ-pools[i].xy)/pools[i].zw;
+            pool = max(pool,1.-smoothstep(.8,.98,length(q)/poolFill+.5*(variation-.25)));
+          }
+          // Only the pools that slow a car should read as standing water.
+          puddle = max(puddle*.4,pool);
           snow = max(snow,snowfall);
           snow *= 1.-roadSurface*(.15+.65*(1.-smoothstep(.012,.056,rut)));
           if(snowBand>1.5) snow = 1.-roadSurface*(.09+.24*(1.-smoothstep(.012,.06,rut)));
@@ -360,7 +377,8 @@ export function landscape(scene, stage) {
             float paintWear=smoothstep(.012,.145,diffuseColor.g);
             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.52,.046),stripe*paintWear);
             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.84,.84,.81),max(crosswalk,edges)*paintWear);
-          }`,
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb,mix(diffuseColor.rgb*.5,vec3(.3,.37,.43),.35+.5*asphalt),.8*pool*(1.-.9*night));`,
           )
           .replace(
             '#include <normal_fragment_maps>',
@@ -907,24 +925,28 @@ export function landscape(scene, stage) {
       if (winter) {
         for (const tree of [...trees, bough]) tree.emissiveIntensity = dark ? 0 : sunset ? 0.32 : 1
       }
-      snowfall.value = winter ? 1 : condition.name === 'Snowstorm' ? 0.82 : 0
+      snowfall.value = winter ? 1 : condition.name === 'Snowstorm' ? 0.55 + 0.4 * (condition.depth ?? 1) : 0
       windScale.value = 0.58 + condition.wind * 0.063
       if (water) water.uniforms.chopScale.value = 0.82 + condition.wind * 0.037
-      wetness.value = condition.wet ? 1 : 0
-      const cloudy = !!condition.fog
-      skyPower.value = dark ? 0 : sunset ? 1.05 : cloudy ? 1.35 : 1.85
+      wetness.value = condition.wet || 0
+      poolFill.value = standing ? standing.fill(wetness.value) : 0
+      const cloud = cloudOf(condition), cover = new T.Color(condition.sky ?? 0xffffff)
+      const by = (clear, dull) => clear + (dull - clear) * cloud
+      const tinted = color => color.lerp(cover, condition.sky ? cloud : 0)
+      skyPower.value = dark ? 0 : sunset ? 1.05 : by(1.85, 1.35)
       solar.value.copy(sunDirection)
-      dusk.value = sunset ? cloudy ? 0.65 : 1 : 0
-      haze.uniforms.density.value = dark || cloudy ? 0 : daylightHaze
-      backdrop.material.color.set(condition.sky ?? 0xffffff)
-      skyTint.value.set(dark ? 0x05070b : sunset ? 0xff9962 : condition.sky ?? 0xffffff)
+      dusk.value = sunset ? by(1, 0.65) : 0
+      haze.uniforms.density.value = dark ? 0 : by(daylightHaze, 0)
+      tinted(backdrop.material.color.set(0xffffff))
+      skyTint.value.set(dark ? 0x05070b : sunset ? 0xff9962 : 0xffffff)
+      if (!dark && !sunset) tinted(skyTint.value)
       if (water) {
         water.uniforms.tint.value.copy(skyTint.value)
         water.uniforms.sun.value.copy(sunDirection)
       }
-      scene.fog.near = cloudy ? 5 : daylightFog.near
-      scene.fog.far = condition.fog ?? daylightFog.far
-      scene.fog.color.set(condition.sky ?? daylightFog.color)
+      scene.fog.near = by(daylightFog.near, 5)
+      scene.fog.far = by(daylightFog.far, condition.fog ?? daylightFog.far)
+      tinted(scene.fog.color.copy(daylightFog.color))
       if (sunset) scene.fog.color.lerp(new T.Color(0xed8758), 0.78)
       if (dark) scene.fog.color.set(0x000000)
     },
@@ -941,9 +963,11 @@ export function landscape(scene, stage) {
     ground,
     chunks,
     fans,
+    puddles: standing,
     update(s, x = 0) {
       time.value = performance.now() * 0.001
       fans?.update(s, x)
+      standing?.fillUniform(pools.value, s)
       if (hills) {
         backdrop.position.set(x, 0, -s)
         skyline.position.set(x, 0, -s)

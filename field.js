@@ -1,5 +1,7 @@
 import { colors, names, grid, defaultDifficulty } from './grid.js'
 import { surfaceAt, weatherGrip } from './surfaces.js'
+import { conditionAt } from './weather.js'
+import { waterDrag } from './puddles.js'
 import { jumpGravity, launch } from './meadow.js'
 
 const { abs, sin, cos, atan, max, min } = Math
@@ -99,8 +101,9 @@ export function driveCPU(p, world, weather, end, seconds) {
   while (!p.time && p.tick < Math.floor(seconds / step)) {
     const t = ++p.tick * step
     const old = p.s
-    const surface = surfaceAt(world, old, weather)
-    const grip = surface.grip * weatherGrip(surface, weather)
+    const sky = conditionAt(weather, t, world)
+    const surface = surfaceAt(world, old, sky)
+    const grip = surface.grip * weatherGrip(surface, sky)
     const bend = tangent(old + 24) - tangent(old + 3)
     const error = cornerError(p, bend, grip)
     deviation = p.wide * error * (p.wide * p.lane > 0 ? 1.35 : 0.48)
@@ -111,6 +114,7 @@ export function driveCPU(p, world, weather, end, seconds) {
     p.brake = p.speed > target + 1
     p.speed += max(-24 * grip * step, min(target - p.speed,
       step * max(1, (world.space ? 27 : 16) * grip * push - surface.drag - 0.00285 * p.speed ** 2)))
+    if (!p.air && world.puddles) p.speed -= step * waterDrag(world.puddles.depth(old, p.x, sky.wet), p.speed)
     const ds = p.speed * cos(p.heading)
     // Keep displacement and momentum from a hit, then steer back to the line.
     const offset = p.x - line(old)

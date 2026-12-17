@@ -8,7 +8,32 @@ export const conditions = [
   { name: 'Snowstorm', grip: 0.63, wind: 9, count: 6200, fall: 4, fog: 58, sky: 0xc5d6e3 },
   { name: 'Fog', grip: 0.97, wind: 0, count: 0, fall: 0, fog: 47, sky: 0xb3bcc6 },
   { name: 'Sandstorm', grip: 0.86, wind: 24, count: 5400, fall: 2, fog: 64, sky: 0xd49b5e },
+  { name: 'Changeable', grip: 0.84, wind: 3, count: 0, fall: 0, changing: true },
 ]
+const { smoothstep } = T.MathUtils
+export const cloudOf = c => c.cloud ?? (c.fog ? 1 : 0)
+export const rainOf = c => c.rain ?? Number(!!c.wet)
+
+// Changeable weather is a pure function of race time, so the player
+// and every AI step see the same storm.
+export function conditionAt(condition, time, world) {
+  if (!condition.changing) return condition
+  if (world.space) return conditions[0]
+  const storm = conditions[world.winter ? 4 : world.desert ? 6 : 2]
+  const t = time % 84
+  const cloud = smoothstep(t, 12, 24) * (1 - smoothstep(t, 46, 58))
+  // The road soaks and dries more slowly than the sky changes.
+  const soak = smoothstep(t, 17, 34) * (1 - smoothstep(t, 56, 80))
+  return {
+    ...storm, cloud,
+    arriving: t > 9 && t < 18,
+    count: Math.round(storm.count * cloud),
+    wind: storm.wind * cloud,
+    grip: 1 + (storm.grip - 1) * soak,
+    wet: storm.wet ? soak : 0,
+    rain: storm.wet ? cloud : 0,
+  }
+}
 
 // Wrap a world-space particle field around the camera so driving through it
 // produces parallax without having to spawn new particles along the course.
