@@ -965,7 +965,7 @@ function fieldGrade(angle, span) {
 // Resolve four contact patches in the local road frame. The tires follow the
 // mesh immediately; the sprung mass lags behind in heave, pitch, and roll.
 function suspension(dt, acceleration) {
-  const h = chassisBase()
+  const h = chassisBase(), local = world.surface(s, x) - h
   let lift = 0,
     tilt = 0,
     bank = 0
@@ -973,10 +973,10 @@ function suspension(dt, acceleration) {
     const dx = wheel.s * 1.15
     const X = x + dx * cos(heading) - wheel.z * sin(heading)
     const S = s - wheel.z * cos(heading) - dx * sin(heading)
-    // A tire more than a metre above the road datum means the car is
-    // inside a near-vertical face: terrain colliding with the chassis,
-    // not suspension travel. Cap it so the pose cannot explode.
-    wheel.contact = min(tireFloor(X, S, heading + (wheel.z < 0 ? steer * 0.43 : 0)) - h, 1)
+    // More than a metre between a tire and the ground under the car means
+    // a near-vertical face, not suspension travel. Cap it so the pose
+    // cannot explode, while the car still climbs with the bank itself.
+    wheel.contact = clamp(tireFloor(X, S, heading + (wheel.z < 0 ? steer * 0.43 : 0)) - h, local - 1, local + 1)
     wheel.ground = finishAt(world, S, X, climate)
     lift += wheel.contact / 4
     tilt += (Math.sign(-wheel.z) * wheel.contact) / 4.94
@@ -1017,7 +1017,6 @@ function suspension(dt, acceleration) {
     wear(me, impact - 8)
     const mismatch = max(0, abs(pitch - slope) - 0.2)
     if (mismatch > 0) wear(me, mismatch * 12)
-    // Wheel contacts are capped, so read the true slope from the terrain.
     const hillside = atan(fieldGrade(heading + PI / 2, 1.15))
     if (impact > 8 && abs(hillside) > 0.38) {
       flip = Math.sign(hillside)
@@ -1256,6 +1255,7 @@ function renderCar(dt, slipAngle) {
   world.brakeGlow.value = world.shadowStrength.value * (braking ? 1 : 0.15)
   car.halo.opacity = braking ? 1.4 : 0.36
   car.lamp.color.setRGB(braking ? 6 : 1.3, braking ? 0.14 : 0.027, 0.006)
+  let raise = 0
   for (const { hub, tire, z, s: side, contact, articulate } of car.wheels) {
     hub.rotation.y = (z < 0 ? -steer * 0.43 : 0) +
       (me.damage > 0.7 && hub === punctureWheel.hub ? sin(elapsed * 33) * 0.05 : 0)
@@ -1265,10 +1265,18 @@ function renderCar(dt, slipAngle) {
     hub.position.y = 0.54 + neutral + travel - pivot
     const correction = tireCorrection(hub)
     if (flight || flip) car.root.position.y += correction
-    else hub.position.y += correction
+    else {
+      // Past the end of its travel a wheel lifts the car, not the spring.
+      const give = min(correction, 0.2)
+      hub.position.y += give
+      raise = max(raise, correction - give)
+    }
     articulate()
     if (!handbrake() || z < 0) tire.rotation.x -= v * dt * 1.92
   }
+  // Rest the belly on a hump between the wheels instead of sinking in.
+  if (!flight && !flip) raise = max(raise, world.surface(s, x) - 0.35 - (car.root.position.y - 1))
+  car.root.position.y += raise
   roost.update(dt, world)
   if (!flight && !world.space)
     for (let n = speed * dt * (2.5 + drift * 1.5); n > Math.random(); n--) puff()

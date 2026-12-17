@@ -1,5 +1,5 @@
 // Run against the Vite development server. Steps physics directly on the
-// test page to verify air control, landing wear, rollovers and recovery.
+// test page to verify air control, landing wear, crowd safety and rollovers.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
@@ -62,6 +62,58 @@ try {
         reset()
         return result
       }
+      // Aim straight at every crowd, flat out and from several distances.
+      window.chargeCrowds = i => {
+        begin(i)
+        let nearest = Infinity, furthest = 0
+        for (const zone of world.fans.zones) for (const back of [60, 35, 15, 4]) for (const airborne of [false, true]) {
+          reset()
+          started = true
+          s = max(1, zone.s - back)
+          x = world.center(s) + zone.side * 3
+          heading = yaw = atan(world.slope(s)) + zone.side * 1.1
+          v = 34
+          world.update(s, x)
+          if (airborne) flight = { time: 0, y: world.height(s) + 4, vy: 5, duration: 2, ds: v * cos(heading), dx: v * sin(heading) }
+          const near = world.fans.people.filter(p => abs(p.s - zone.s) < 20)
+          for (let n = 0; n < 360 && !finished; n++) {
+            keys.KeyW = true
+            keys.KeyD = zone.side > 0
+            keys.KeyA = zone.side < 0
+            step(1)
+            furthest = max(furthest, abs(x - world.center(s)))
+            for (const p of near) nearest = min(nearest, Math.hypot(p.s - s, world.center(p.s) + p.dx - x))
+          }
+        }
+        const result = { stage: i, people: world.fans.people.length, nearest: +nearest.toFixed(2), furthest: +furthest.toFixed(2) }
+        reset()
+        return result
+      }
+      // Park all over both banks and measure how far any wheel leaves its arch.
+      window.parkOnBanks = i => {
+        begin(i)
+        let stretch = 0, buried = 0, spot
+        const limit = world.space ? 6 : i === 3 ? 3.9 : i === 6 ? 17 : i === 1 ? 8 : 12
+        for (let d = 60; d < lengths[i] - 60; d += 45) for (const side of [-1, 1]) for (const out of [0.5, 0.75, 1]) {
+          s = d
+          x = world.center(s) + side * limit * out
+          heading = yaw = atan(world.slope(s))
+          v = 0
+          world.update(s, x)
+          flight = null
+          suspension(0, 0)
+          for (let n = 0; n < 40; n++) suspension(1 / 120, 0)
+          renderCar(1 / 60, 0)
+          for (const wheel of car.wheels) {
+            const arch = rideHeight - wheel.z * Math.tan(pitch) + wheel.s * 1.15 * Math.tan(roll) - rideHeight - 1 + 0.54
+            const travel = abs(wheel.hub.position.y - arch)
+            if (travel > stretch) { stretch = travel; spot = [d, side * limit * out] }
+          }
+          buried = max(buried, world.surface(s, x) - (car.root.position.y - 1))
+        }
+        reset()
+        return { stage: i, stretch: +stretch.toFixed(2), buried: +buried.toFixed(2), spot: spot.join(' @ ') }
+      }
       // Drop onto the shoulder a player can actually reach, across the fall line.
       window.dropOnHill = (i, distance, offset, angle) => {
         begin(i)
@@ -100,6 +152,21 @@ try {
     assert.ok(r.finished, 'finishes stage ' + r.stage)
     assert.equal(r.flips, 0, 'road jumps must not flip the car on stage ' + r.stage)
     assert.ok(r.total < 0.35, 'clean landings must stay cheap on stage ' + r.stage)
+  }
+
+  const banks = await page.evaluate(() => [0, 1, 2, 3, 4, 5, 6, 7].map(window.parkOnBanks))
+  console.table(banks)
+  for (const r of banks) {
+    assert.ok(r.stretch < 0.75, 'wheels must stay on their suspension on stage ' + r.stage)
+    assert.ok(r.buried < 0.4, 'the body must not sink into the bank on stage ' + r.stage)
+  }
+
+  const crowds = await page.evaluate(() => [0, 1, 2, 3, 4, 6, 7].map(window.chargeCrowds))
+  console.table(crowds)
+  for (const r of crowds) {
+    assert.ok(r.people > 100, 'crowds on stage ' + r.stage)
+    // Half the car's width behind a barrier, half its length in the open.
+    assert.ok(r.nearest > (r.stage === 3 ? 1.6 : 2.3), 'no car may reach the crowd on stage ' + r.stage)
   }
 
   const spot = await page.evaluate(() => window.findRollover())
